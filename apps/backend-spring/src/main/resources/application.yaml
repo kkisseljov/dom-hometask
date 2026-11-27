@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:${POSTGRES_PORT:5432}/mugloar
+    username: mugloar
+    password: mugloar
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.xml
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+game:
+  api:
+    base-url: ${GAME_API_BASE_URL:https://dragonsofmugloar.com/api/v2}
+    connect-timeout: ${GAME_API_CONNECT_TIMEOUT:5s}
+    read-timeout: ${GAME_API_READ_TIMEOUT:15s}
+    archive-directory: ${GAME_API_ARCHIVE_DIRECTORY:.game-exchanges}

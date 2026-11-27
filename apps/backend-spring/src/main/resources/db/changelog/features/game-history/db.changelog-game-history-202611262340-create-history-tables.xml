@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.31.xsd"
+>
+
+    <changeSet id="202611262340-01-game-history-create-game-session" author="codex">
+        <createTable tableName="game_session">
+            <column name="id" type="UUID">
+                <constraints primaryKey="true"
+                             primaryKeyName="pk_game_session"
+                             nullable="false"
+                />
+            </column>
+            <column name="game_id" type="TEXT"/>
+            <column name="start_exchange_id" type="UUID"/>
+            <column name="play_mode" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="strategy_version" type="TEXT"/>
+            <column name="status" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="close_reason" type="TEXT"/>
+            <column name="last_response_at" type="TIMESTAMP WITH TIME ZONE"/>
+            <column name="closed_at" type="TIMESTAMP WITH TIME ZONE"/>
+            <column name="lives" type="INTEGER"/>
+            <column name="gold" type="INTEGER"/>
+            <column name="level" type="INTEGER"/>
+            <column name="score" type="INTEGER"/>
+            <column name="high_score" type="INTEGER"/>
+            <column name="turn" type="INTEGER"/>
+        </createTable>
+
+        <addUniqueConstraint tableName="game_session"
+                             columnNames="start_exchange_id"
+                             constraintName="uq_game_session_start_exchange"
+        />
+    </changeSet>
+
+    <changeSet id="202611262340-02-game-history-create-board-snapshot" author="codex">
+        <createTable tableName="board_snapshot">
+            <column name="id" type="UUID">
+                <constraints primaryKey="true"
+                             primaryKeyName="pk_board_snapshot"
+                             nullable="false"
+                />
+            </column>
+            <column name="session_id" type="UUID">
+                <constraints nullable="false"/>
+            </column>
+            <column name="captured_at" type="TIMESTAMP WITH TIME ZONE">
+                <constraints nullable="false"/>
+            </column>
+            <column name="captured_turn" type="INTEGER"/>
+            <column name="exchange_id" type="UUID">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <addForeignKeyConstraint baseTableName="board_snapshot"
+                                 baseColumnNames="session_id"
+                                 referencedTableName="game_session"
+                                 referencedColumnNames="id"
+                                 constraintName="fk_board_snapshot_game_session"
+        />
+
+        <addUniqueConstraint tableName="board_snapshot"
+                             columnNames="exchange_id"
+                             constraintName="uq_board_snapshot_exchange"
+        />
+
+        <createIndex tableName="board_snapshot" indexName="ix_board_snapshot_session_id">
+            <column name="session_id"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="202611262340-03-game-history-create-board-ad" author="codex">
+        <createTable tableName="board_ad">
+            <column name="id" type="UUID">
+                <constraints primaryKey="true"
+                             primaryKeyName="pk_board_ad"
+                             nullable="false"
+                />
+            </column>
+            <column name="snapshot_id" type="UUID">
+                <constraints nullable="false"/>
+            </column>
+            <column name="ad_id" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="message" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="reward" type="INTEGER">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expires_in" type="INTEGER">
+                <constraints nullable="false"/>
+            </column>
+            <column name="difficulty_label" type="TEXT"/>
+            <column name="extra_fields" type="JSONB"/>
+        </createTable>
+
+        <addForeignKeyConstraint baseTableName="board_ad"
+                                 baseColumnNames="snapshot_id"
+                                 referencedTableName="board_snapshot"
+                                 referencedColumnNames="id"
+                                 constraintName="fk_board_ad_board_snapshot"
+        />
+
+        <addUniqueConstraint tableName="board_ad"
+                             columnNames="snapshot_id, ad_id"
+                             constraintName="uq_board_ad_snapshot_ad"
+        />
+    </changeSet>
+
+    <changeSet id="202611262340-04-game-history-create-solve-attempt" author="codex">
+        <createTable tableName="solve_attempt">
+            <column name="id" type="UUID">
+                <constraints primaryKey="true"
+                             primaryKeyName="pk_solve_attempt"
+                             nullable="false"
+                />
+            </column>
+            <column name="board_ad_id" type="UUID">
+                <constraints nullable="false"/>
+            </column>
+            <column name="exchange_id" type="UUID">
+                <constraints nullable="false"/>
+            </column>
+            <column name="exchange_order" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="success" type="BOOLEAN"/>
+            <column name="message" type="TEXT"/>
+            <column name="error_code" type="TEXT"/>
+            <column name="http_status" type="INTEGER"/>
+            <column name="before_lives" type="INTEGER"/>
+            <column name="before_gold" type="INTEGER"/>
+            <column name="before_level" type="INTEGER"/>
+            <column name="before_score" type="INTEGER"/>
+            <column name="before_high_score" type="INTEGER"/>
+            <column name="before_turn" type="INTEGER"/>
+            <column name="after_lives" type="INTEGER"/>
+            <column name="after_gold" type="INTEGER"/>
+            <column name="after_level" type="INTEGER"/>
+            <column name="after_score" type="INTEGER"/>
+            <column name="after_high_score" type="INTEGER"/>
+            <column name="after_turn" type="INTEGER"/>
+        </createTable>
+
+        <addForeignKeyConstraint baseTableName="solve_attempt"
+                                 baseColumnNames="board_ad_id"
+                                 referencedTableName="board_ad"
+                                 referencedColumnNames="id"
+                                 constraintName="fk_solve_attempt_board_ad"
+        />
+
+        <addUniqueConstraint tableName="solve_attempt"
+                             columnNames="exchange_id"
+                             constraintName="uq_solve_attempt_exchange"
+        />
+
+        <createIndex tableName="solve_attempt" indexName="ix_solve_attempt_board_ad_id">
+            <column name="board_ad_id"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>
