@@ -10,6 +10,8 @@
 
 ## Handoff and review
 
+The [review workflow experiment](#review-workflow-experiment) defines review ownership and handoff order while it is active.
+
 - Keep design decisions and developer review in the main project session. Hand implementation to a focused session organized by feature and target application. Use a stack-specific skill when one exists for the task.
 - Use separate implementation sessions for Vue and Spring. Review the diff and verification evidence with the developer in the main session. Send agreed fixes back to the session that implemented the change.
 - A task brief includes expected behavior, acceptance criteria, the target application, relevant references, and decisions reserved for review. Agree on the observable contract before splitting coordinated frontend and backend work.
@@ -18,6 +20,15 @@
 - Deliver a complete, reviewable slice. Report material decisions, the entry points and files needed to follow the flow, the checks actually run, and unresolved issues. Return implementation polish to the original working session when available.
 - During review, check whether a developer can discover the entry point, understand the behavior from a bounded set of files, and verify it from the repository and diff. Update the task brief or convention when review identifies missing guidance.
 - Capture stack-specific conventions as concrete, checkable examples. Consider creating a reusable skill when a workflow has been exercised and is worth repeating across tasks.
+
+## Review workflow experiment
+
+We are testing whether separate review sessions reduce the context needed for each task.
+
+- The main session owns `DOMAIN.md`, `PLAN.md`, shared documentation, and contract decisions. It checks implementation and test evidence against the domain and assignment requirements, and records the acceptance decision with the developer.
+- A Spring reviewer handles backend code review and a Vue reviewer handles frontend code review. The reviewer for the affected stack prepares English implementation and polishing briefs, reviews the relevant diff and tests, and returns agreed fixes to the original implementation session when available. Send the main session a short summary of actual checks, unresolved findings, and any contract decisions needed.
+- Keep each reviewer focused on their stack and task. Load the relevant brief, contract section, changed files, and tests. Bring shared decisions to the main session and use the agreed contract to coordinate across stacks.
+- For a change that affects both stacks, complete the backend work and finalize its observable contract first. If Vue needs to adapt, add a separate frontend task in `PLAN.md` after the backend contract is final. Link the agreed contract and response examples in that brief so the Vue reviewer can work from them.
 
 ## Organize for navigation
 
