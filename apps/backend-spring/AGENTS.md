@@ -1,0 +1,42 @@
+# Spring backend conventions
+
+Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, and verification. Read the applicable HTTP contract in [DOMAIN.md](../../DOMAIN.md). Bring proposed changes to observable behavior to the main project session.
+
+## HTTP controllers and records
+
+- Keep routes, status and header handling, and HTTP error translation in the controller. Delegate business rules and transaction ownership to the service. For example, `UserProfileController` delegates an update to `UserProfileService.updateProfile` and maps the result to the HTTP response.
+- Give each HTTP record used directly by an endpoint or error handler its own file in the controller's feature package. For example, keep `UpdateUserProfileRequest.java` and `UserProfileResponse.java` next to `UserProfileController.java`. Keep JSON annotations and simple mapping factories with the response. A payload type used only by `UserProfileResponse`, such as `Preferences`, can be nested inside it.
+- Keep input-format parsing separate from HTTP error translation. For example, when a contract requires canonical UUID syntax, a package-private `UuidParser` can parse profile IDs from paths and JSON without depending on Spring or domain exceptions. The controller maps parse failures to the contracted response, and the service handles lookup for valid IDs.
+- Match Java visibility to how the controller is called. For a controller used through Spring MVC, prefer package-private route and exception handler methods when their HTTP records are package-private. For example, declare `UserProfileResponse profile(...)` without a visibility modifier. If a handler is part of a public Java API, use signature types accessible to its callers.
+
+## Liquibase changelogs
+
+- Use an XML master changelog with explicit includes. Place migration files under `features/<feature>/` relative to the master changelog. List includes in a single chronological order across features, with prerequisite migrations first. Append new includes and keep the existing order.
+- Name files `db.changelog-<feature>-<yyyyMMddHHmm>-<short-action>.xml` and changesets `<yyyyMMddHHmm>-<seq>-<feature>-<action>`. Start the two-digit sequence at `01` in each file and increment it for each changeset. Use a descriptive action so the change can be identified in the file list, the master changelog, and `DATABASECHANGELOG`.
+- Keep a merged changeset's ID, author, and changelog path stable. Preserve the contents and location of applied changesets. Make corrections in new changesets.
+- Use `author="codex"` for new changesets created by Codex.
+- Give constraints and indexes explicit names. Use preconditions with `onFail="HALT"` for destructive changes.
+- For multiline self-closing elements, put `/>` on its own line aligned with the opening `<`, including before a blank line. Keep the first attribute on the opening line so a search for the attribute shows the operation. Align subsequent attributes with the first.
+- Put the closing `>` of the multiline opening `<databaseChangeLog` tag on its own line, aligned with the opening `<`. Leave one blank line after it.
+- Leave one blank line between top-level migration operations within a changeset, such as `createTable` and `addUniqueConstraint`.
+
+For example, `features/user-profile/db.changelog-user-profile-202602221930-create-user-profile-table.xml` contains a changeset such as `202602221930-01-user-profile-create-user-profile-table`.
+
+```xml
+<addPrimaryKey tableName="user_profiles"
+               columnNames="user_id"
+               constraintName="pk_user_profiles"
+/>
+<addForeignKeyConstraint baseTableName="user_profiles"
+                         baseColumnNames="user_id"
+                         referencedTableName="users"
+                         referencedColumnNames="id"
+                         constraintName="fk_user_profiles_user"
+/>
+```
+
+## Review checks
+
+- Follow one route from its controller method to its service call and response record. Check that the route is easy to find and that the response record shows the JSON fields and any explicit null handling.
+- When changing handler visibility, check that Spring still registers the routes, binds requests, and invokes exception handlers through HTTP. Check the IDE visibility inspection when available.
+- Verify binding and serialization through HTTP when moving either responsibility. For example, exercise a malformed profile ID, a valid ID for a missing profile, and a successful update. Check the contracted statuses and JSON fields. Read persisted state after the response in a separate transaction when commit behavior matters. Run the PostgreSQL suites using the [backend README](README.md#verification-on-disposable-postgresql) and report passed, failed, and skipped counts.

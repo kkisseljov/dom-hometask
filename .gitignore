@@ -1,8 +1,5 @@
 /.reference-materials/
 /reference-materials/
-/apps/web/node_modules/
-/apps/web/dist/
-/apps/web/.npm-cache/
 /apps/backend-spring/target/
 .game-exchanges/
 /.idea/

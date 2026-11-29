@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import type { BoardMessage } from '../gameApi';
+
+defineProps<{ message: BoardMessage; canSolve: boolean }>();
+const emit = defineEmits<{ solve: [ adId: string ] }>();
+</script>
+
+<template>
+    <article>
+        <h3>{{ message.message }}</h3>
+        <dl>
+            <div>
+                <dt>Reward</dt>
+                <dd>{{ message.reward }}</dd>
+            </div>
+            <div>
+                <dt>Expires in</dt>
+                <dd>{{ message.expiresIn }} turns</dd>
+            </div>
+            <div v-if="message.probability !== null">
+                <dt>Difficulty</dt>
+                <dd>{{ message.probability }}</dd>
+            </div>
+        </dl>
+
+        <button v-if="canSolve" type="button" @click="emit('solve', message.adId)">
+            Solve
+        </button>
+    </article>
+</template>
+
+<style scoped>
+article {
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--dom-border);
+    border-radius: 0.35rem;
+    background: var(--dom-surface);
+    overflow-wrap: anywhere;
+}
+
+h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+    margin-block: 0.5rem;
+}
+
+dl div {
+    min-width: 0;
+}
+
+dt {
+    font-size: 0.85rem;
+}
+
+dd {
+    margin: 0;
+}
+
+button {
+    min-height: 2.75rem;
+}
+</style>

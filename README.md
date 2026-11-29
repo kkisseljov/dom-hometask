@@ -1,40 +1,30 @@
 # Dragons of Mugloar
 
-A local Vue interface for playing the game manually and inspecting the assignment API.
+A Vue game client backed by Spring and PostgreSQL. Start a game, fetch the notice board, solve an ad, and review saved attempts. Spring records exchanges with the upstream game API in NDJSON.
 
-## Assignment scope
-
-The [fullstack task overview](reference-materials/test-task-overview.md) requires both adventures, responsive and cross-browser UI, state management, error handling, input validation, and unit tests.
-
-- [Visual Adventure](reference-materials/visual-adventure-frontend.md) asks for a browser game in which a player can reach 1,000 points.
-- [Scripting Adventure](reference-materials/scripting-adventure-backend.md) asks for a program that plays automatically and reliably reaches 1,000 points.
-- This slice covers the manual exploration workflow. See [DOMAIN.md](DOMAIN.md) for the acceptance criteria and open questions.
-
-The current explorer is in `apps/web`. The Stage 1 persistence module is in [apps/backend-spring](apps/backend-spring/README.md). The planned Vue application is `apps/frontend-vue`.
-
-Submit by 2 December 2026. Share a link to a public GitHub or GitLab repository with a README explaining how to run the project.
+The assignment covers manual play and automated play, both with a target of at least 1,000 points. The first manual slice is complete. Shop, reputation, and automated play are tracked in [PLAN.md](PLAN.md). See [DOMAIN.md](DOMAIN.md) for requirements and the HTTP contract.
 
 ## Run locally
 
-Use Node.js 24 and npm. From the repository root:
+Use JDK 25, Docker Compose, and Node.js 24. From the repository root, start the backend in PowerShell.
 
 ```powershell
-cd apps/web
-npm ci
-npm run dev
+cd apps/backend-spring
+docker compose up -d --wait postgres
+.\mvnw.cmd spring-boot:run
 ```
 
-Open [http://localhost:5173](http://localhost:5173). The Vite dev server forwards same-origin `/api/v2/` requests to the game API. The app page opens without contacting the game API. Game state and the request log live in the current tab until it reloads.
+In a second PowerShell terminal at the repository root, start Vue.
 
-## Inspect a game
+```powershell
+cd apps/frontend-vue
+npm.cmd ci
+npm.cmd run dev
+```
 
-1. Click **Start new game** to create a game and fetch the notice board.
-2. Open the `GET /api/v2/{gameId}/messages` entry under **API responses** to see the raw response and HTTP status.
-3. Choose **Solve** on an ad or **Fetch shop** and **Buy** on an item. The game stats update from the action response and the notice board refreshes while lives remain.
-4. Use **Investigate** to inspect reputation. Failed requests also appear in the log.
+Open [http://localhost:5173](http://localhost:5173). Use **Start new game**, **Load board**, then **Solve**. Reload the game URL to restore the saved stats and history. Starting a game, loading a board, or solving an ad through the running application can call the live game API.
 
 ## Verification
 
-Run `npm run build` from `apps/web` to compile the app. Use the development server for the live walkthrough. A hosted build would need a server to forward `/api/v2/` requests. The 1,000-point acceptance criterion remains to be tested.
-
-The page and game controls are in [App.vue](apps/web/src/app/App.vue), the endpoint mappings are in [gameApi.js](apps/web/src/features/game/gameApi.js), and the proxy is in [vite.config.js](apps/web/vite.config.js).
+- [Spring setup and PostgreSQL tests](apps/backend-spring/README.md) explains IDE launch, disposable databases, and the exchange archive.
+- [Vue setup and tests](apps/frontend-vue/README.md) lists build, type check, and test commands. Automated Vue tests mock Spring, while manual checks use the running backend.

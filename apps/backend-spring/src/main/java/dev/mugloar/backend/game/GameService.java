@@ -76,7 +76,10 @@ public class GameService {
         BoardSnapshot snapshot;
         List<BoardAd> messages;
         try {
-            GameApiResult result = client.messages(apiSession(session), session.getGameId());
+            GameApiResult result = client.messages(
+                    new GameApiSession(session.getId(), session.getPlayMode()),
+                    session.getGameId()
+            );
             UUID exchangeId = result.exchange().exchangeId();
             GameStats stats = session.getStats();
             snapshot = new BoardSnapshot(
@@ -107,6 +110,8 @@ public class GameService {
             throw new GameServiceException(INVALID_REQUEST, "A snapshot and ad are required.");
         }
 
+        // TODO: In the shop slice, compare Buy and Solve. If both repeat session lookup, locking, and
+        // playability checks, raise a GameSessionService extraction in Spring review.
         if (!sessions.tryLockForSolve(sessionId)) {
             throw new GameServiceException(SOLVE_IN_PROGRESS);
         }
@@ -123,7 +128,7 @@ public class GameService {
         try {
             // Legacy snapshots keep their local IDs. The archive always links to the Messages exchange.
             result = client.solve(
-                    apiSession(session),
+                    new GameApiSession(session.getId(), session.getPlayMode()),
                     session.getGameId(),
                     ad.getSnapshot().getExchangeId(),
                     adId
@@ -201,23 +206,16 @@ public class GameService {
     @Transactional(readOnly = true)
     public GameSession readSession(UUID sessionId) {
         requireSessionId(sessionId);
-        return findSession(sessionId);
+        return sessions.findById(sessionId)
+                .orElseThrow(() -> new GameServiceException(SESSION_NOT_FOUND));
     }
 
     @Transactional(readOnly = true)
     public List<SolveAttempt> readHistory(UUID sessionId) {
         requireSessionId(sessionId);
-        findSession(sessionId);
-        return attempts.findHistory(sessionId);
-    }
-
-    private GameSession findSession(UUID sessionId) {
-        return sessions.findById(sessionId)
+        sessions.findById(sessionId)
                 .orElseThrow(() -> new GameServiceException(SESSION_NOT_FOUND));
-    }
-
-    private static GameApiSession apiSession(GameSession session) {
-        return new GameApiSession(session.getId(), session.getPlayMode());
+        return attempts.findHistory(sessionId);
     }
 
     private static void requireSessionId(UUID sessionId) {

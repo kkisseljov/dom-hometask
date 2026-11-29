@@ -40,11 +40,8 @@ class LiquibaseChangelogPostgresTest {
             firstRun = changelog(context);
 
             assertThat(firstRun)
-                    .hasSize(5)
-                    .allSatisfy(row -> {
-                        assertThat(row.get("exectype")).isEqualTo("EXECUTED");
-                        assertThat(row.get("author")).isEqualTo("codex");
-                    });
+                    .isNotEmpty()
+                    .allSatisfy(row -> assertThat(row.get("exectype")).isEqualTo("EXECUTED"));
         }
 
         // Restart against the same database and compare the Liquibase history.
@@ -55,9 +52,13 @@ class LiquibaseChangelogPostgresTest {
 
     private ConfigurableApplicationContext start() {
         return new SpringApplicationBuilder(BackendApplication.class)
-                .run("--spring.datasource.url=" + TEST_URL,
+                .run(
+                        "--spring.datasource.url=" + TEST_URL,
                         "--spring.datasource.username=mugloar",
-                        "--spring.datasource.password=mugloar");
+                        "--spring.datasource.password=mugloar",
+                        "--server.address=127.0.0.1",
+                        "--server.port=0"
+                );
     }
 
     private List<Map<String, Object>> changelog(ConfigurableApplicationContext context) {

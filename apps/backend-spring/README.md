@@ -11,7 +11,7 @@ In IntelliJ, import `pom.xml` as a Maven project, select JDK 25, set the run con
 
 ## Verification on disposable PostgreSQL
 
-Use a fresh Compose project and an unused port. The migration test requires an empty public schema. It starts Spring twice, validates the Hibernate mapping on both starts, and compares Liquibase history including checksums. The gameplay persistence test creates its own temporary schema. Maven skips both PostgreSQL tests when `S1_TEST_JDBC_URL` is unset.
+Use a fresh Compose project and an unused port. The migration test requires an empty public schema. It starts Spring twice, validates the Hibernate mapping on both starts, and compares Liquibase history including checksums. The HTTP suite starts Spring on an ephemeral loopback port and creates its own temporary schema. Maven skips both PostgreSQL suites when `S1_TEST_JDBC_URL` is unset.
 
 ```powershell
 $env:POSTGRES_PORT = '55432'
@@ -27,7 +27,15 @@ The [startup test](src/test/java/dev/mugloar/backend/persistence/LiquibaseChange
 
 S1-01a was reverified with Java 25.0.1 on disposable PostgreSQL 17.12 started through Docker Compose. The startup test passed with four changesets applied on the first start and zero on restart. All four `DATABASECHANGELOG` rows recorded `codex` as the author after the one-time baseline correction.
 
-## Manual gameplay service
+Run only the PostgreSQL HTTP suite while the disposable database is running and `S1_TEST_JDBC_URL` is set.
+
+```powershell
+.\mvnw.cmd "-Dtest=GameControllerPostgresTest" test
+```
+
+## Manual gameplay API and service
+
+[GameController](src/main/java/dev/mugloar/backend/game/GameController.java) serves the [Stage 1 HTTP API](../../DOMAIN.md#stage-1-http-contract) under `/api/v1/games`. Session and snapshot IDs use UUID syntax. Malformed IDs return `400 INVALID_REQUEST` and unknown session UUIDs return `404 SESSION_NOT_FOUND`. Ad IDs are opaque strings. An explicit board fetch can still dispatch when an active session has zero lives.
 
 [GameService](src/main/java/dev/mugloar/backend/game/GameService.java) starts manual games, captures notice boards, submits solves, and reads saved sessions and history. The [JPA repositories](src/main/java/dev/mugloar/backend/game/history) select the current snapshot and return attempts in archive dispatch order. Session and history reads use read-only transactions against PostgreSQL.
 
@@ -39,7 +47,7 @@ The current-board changeset adds a nullable reference on `game_session`. Capturi
 
 An `HTTP_STATUS` solve failure with status 404 interrupts the session with `UPSTREAM_NOT_FOUND`. Transport and outcome archive failures keep the session active and record `UPSTREAM_ERROR` with the observed status, including 404. A request archive failure leaves the current board available because the client stops before dispatch.
 
-[GameServiceTest](src/test/java/dev/mugloar/backend/game/GameServiceTest.java) uses mocks. [GameHistoryPostgresTest](src/test/java/dev/mugloar/backend/game/GameHistoryPostgresTest.java) uses the real service and repositories against disposable PostgreSQL with a mocked upstream client. Run the service tests alone with `.mvnw.cmd "-Dtest=GameServiceTest" test`.
+[GameServiceTest](src/test/java/dev/mugloar/backend/game/GameServiceTest.java) uses mocks. [GameControllerPostgresTest](src/test/java/dev/mugloar/backend/game/GameControllerPostgresTest.java) exercises the controller, service, and repositories over loopback HTTP against disposable PostgreSQL. It mocks the upstream client and reads committed state independently of the requests. Run the service tests alone with `.\mvnw.cmd "-Dtest=GameServiceTest" test`.
 
 ## Game API client and exchange archive
 

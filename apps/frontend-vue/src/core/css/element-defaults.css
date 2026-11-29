@@ -1,0 +1,38 @@
+:root {
+    --dom-background: #f8f5ee;
+    --dom-surface: #fffdf8;
+    --dom-text: #25291f;
+    --dom-accent: #284c37;
+    --dom-border: #d0c7b5;
+    --dom-error: #8d2a21;
+    font-family: system-ui, sans-serif;
+    color: var(--dom-text);
+    background: var(--dom-background);
+}
+
+body {
+    margin: 0;
+}
+
+a {
+    color: var(--dom-accent);
+}
+
+button {
+    padding: 0.65rem 1rem;
+    border: 1px solid var(--dom-accent);
+    border-radius: 0.35rem;
+    background: var(--dom-accent);
+    color: white;
+    font: inherit;
+    cursor: pointer;
+}
+
+button:disabled {
+    cursor: wait;
+    opacity: 0.7;
+}
+
+[role='alert'] {
+    color: var(--dom-error);
+}
