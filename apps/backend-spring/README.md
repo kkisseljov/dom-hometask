@@ -11,7 +11,7 @@ In IntelliJ, import `pom.xml` as a Maven project, select JDK 25, set the run con
 
 ## Verification on disposable PostgreSQL
 
-Use a fresh Compose project and an unused port. The migration test requires an empty public schema. It starts Spring twice, validates the Hibernate mapping on both starts, and compares Liquibase history including checksums. The HTTP suite starts Spring on an ephemeral loopback port and creates its own temporary schema. Maven skips both PostgreSQL suites when `S1_TEST_JDBC_URL` is unset.
+Use a fresh Compose project and an unused port. The migration test requires an empty public schema. It starts Spring twice, validates the Hibernate mapping on both starts, and compares Liquibase history including checksums. Each HTTP suite starts its own Spring application on an ephemeral loopback port and creates a unique temporary schema. The gameplay tests use a mocked upstream client and read committed state independently of HTTP requests. The reputation archive scenario delegates to a real client pointed at a loopback stub. Maven skips the PostgreSQL tests when `S1_TEST_JDBC_URL` is unset.
 
 ```powershell
 $env:POSTGRES_PORT = '55432'
@@ -27,10 +27,16 @@ The [startup test](src/test/java/dev/mugloar/backend/persistence/LiquibaseChange
 
 S1-01a was reverified with Java 25.0.1 on disposable PostgreSQL 17.12 started through Docker Compose. The startup test passed with four changesets applied on the first start and zero on restart. All four `DATABASECHANGELOG` rows recorded `codex` as the author after the one-time baseline correction.
 
-Run only the PostgreSQL HTTP suite while the disposable database is running and `S1_TEST_JDBC_URL` is set.
+Run the five PostgreSQL HTTP suites while the disposable database is running and `S1_TEST_JDBC_URL` is set. Use any single class name to run that suite on its own.
+
+- [Session and board](src/test/java/dev/mugloar/backend/game/SessionBoardPostgresTest.java)
+- [Solve and history](src/test/java/dev/mugloar/backend/game/SolvePostgresTest.java)
+- [Shop and purchase history](src/test/java/dev/mugloar/backend/game/ShopPurchasePostgresTest.java)
+- [Reputation and observation history](src/test/java/dev/mugloar/backend/game/ReputationPostgresTest.java)
+- [Shared action contention](src/test/java/dev/mugloar/backend/game/GameActionContentionPostgresTest.java)
 
 ```powershell
-.\mvnw.cmd "-Dtest=GameControllerPostgresTest" test
+.\mvnw.cmd "-Dtest=SessionBoardPostgresTest,SolvePostgresTest,ShopPurchasePostgresTest,ReputationPostgresTest,GameActionContentionPostgresTest" test
 ```
 
 ## Manual gameplay API and service
@@ -47,7 +53,11 @@ The current-board changeset adds a nullable reference on `game_session`. Capturi
 
 An `HTTP_STATUS` solve failure with status 404 interrupts the session with `UPSTREAM_NOT_FOUND`. Transport and outcome archive failures keep the session active and record `UPSTREAM_ERROR` with the observed status, including 404. A request archive failure leaves the current board available because the client stops before dispatch.
 
-[GameServiceTest](src/test/java/dev/mugloar/backend/game/GameServiceTest.java) uses mocks. [GameControllerPostgresTest](src/test/java/dev/mugloar/backend/game/GameControllerPostgresTest.java) exercises the controller, service, and repositories over loopback HTTP against disposable PostgreSQL. It mocks the upstream client and reads committed state independently of the requests. Run the service tests alone with `.\mvnw.cmd "-Dtest=GameServiceTest" test`.
+The [session](src/test/java/dev/mugloar/backend/game/session/GameSessionServiceTest.java), [board](src/test/java/dev/mugloar/backend/game/board/BoardServiceTest.java), and [Solve](src/test/java/dev/mugloar/backend/game/solve/SolveServiceTest.java) unit tests use mocks and run without PostgreSQL.
+
+```powershell
+.\mvnw.cmd "-Dtest=GameSessionServiceTest,BoardServiceTest,SolveServiceTest" test
+```
 
 ## Shop and purchase history
 

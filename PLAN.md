@@ -29,7 +29,7 @@ The main project session owns this plan, contract decisions, and joint review. T
 | S2-03 | Add the shop route, shared game stats and reputation header, and purchase history strip using the finalized Spring contracts. | Vue / `apps/frontend-vue` | Done | S2-01, S2-02. Accepted after Vue and main-session review. See verification below. |
 | S2-04 | Manually verify board, shop listing, and reputation at zero lives and after idle time. Check purchase behavior separately on disposable games and review the NDJSON captures to inform completion and action rules. | Developer / manual QA | Done | S2-03. See manual QA evidence below. |
 | S2-05 | Reorganize the Spring backend by gameplay capability and preserve the accepted behavior. | Spring / `apps/backend-spring` | Done | Baseline `ab09611`. Accepted after Spring and main-session review. See verification below. |
-| S2-06 | Reorganize Spring gameplay tests by capability and extract focused fixtures and shared test setup. | Spring / `apps/backend-spring` | Planned | S2-05 and a baseline commit before implementation. |
+| S2-06 | Reorganize Spring gameplay tests by capability and extract focused fixtures and shared test setup. | Spring / `apps/backend-spring` | Ready | Baseline `60f3548`. [Spring reviewer brief](apps/backend-spring/S2-06-test-reorganization-brief.md). |
 
 ### S2-02 verification
 
@@ -60,12 +60,14 @@ The running connector's handling of slash-bearing IDs remains deferred.
 
 ### S2-06 Spring test reorganization
 
-Record the accepted post-S2-05 baseline commit before implementation. The Spring reviewer compares the resulting scenarios and assertions with that baseline and prepares a brief for a fresh implementation session.
+Use the accepted post-S2-05 baseline `60f3548`. The Spring reviewer uses the [reviewer brief](apps/backend-spring/S2-06-test-reorganization-brief.md) to prepare the handoff for a fresh implementation session and compares the resulting scenarios and assertions with that baseline.
 
 - Start with `GameControllerPostgresTest`. Group scenarios by gameplay capability and keep shared Spring startup, disposable PostgreSQL, and HTTP transport setup in test support. Keep cross-capability contention scenarios together.
 - Introduce small named fixtures for repeated test data. Keep scenario-specific values and assertions visible in the tests. Define expected HTTP responses independently of production response mappers. Preserve raw payload fixtures where exact JSON, decimals, or NDJSON matters.
 - Align unit-test names with the services under test. Review `GameServiceTest` for a move to `SolveServiceTest`.
 - Preserve production behavior and existing coverage, including verification of committed state, rejection before dispatch, unknown outcomes after dispatch, and competing actions. Run the full Spring suite against disposable PostgreSQL and report counts and any coverage differences against the accepted 45-test baseline, including 18 HTTP cases.
+
+The developer reported that the full suite passed using the documented Compose workflow with `S1_TEST_JDBC_URL` set.
 
 ### S2-03 verification
 
@@ -110,6 +112,10 @@ Verify the loop with a mocked upstream, including a successful Solve, a schedule
 Add Spring diagnostic logging during Stage 3. Include upstream dispatch and response status, archive writes, session transitions, and persistence outcomes. Include the operation, local session ID, and exchange ID when available. Report a database write as committed only after commit. Keep raw exchange bodies in NDJSON.
 
 Use the random baseline to collect observations across difficulty labels. For the first analysis, report success, failure, and unknown counts per label and estimate success probability from attempts with known outcomes. Review sample sizes before using the estimates in a ranking strategy.
+
+## Test infrastructure follow-up
+
+Plan a separate Testcontainers task after S2-06. Make `mvnw.cmd test` and IntelliJ JUnit runs start disposable PostgreSQL 17.12 automatically when Docker is running. Preserve the separate HTTP schemas, the clean database used for both Liquibase starts, and the real transaction and advisory-lock checks. Verify 45 passing tests, including 18 HTTP cases, through both launchers without Compose setup or `S1_TEST_JDBC_URL`. A full run should report an unavailable Docker runtime as a failure. Update the Spring README and keep Compose for manual application startup. S3-01 can proceed independently of this task.
 
 ## Later stages
 

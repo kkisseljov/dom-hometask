@@ -1,30 +1,25 @@
-package dev.mugloar.backend.game;
+package dev.mugloar.backend.game.solve;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.mugloar.backend.game.GameServiceException;
 import dev.mugloar.backend.game.board.BoardAd;
 import dev.mugloar.backend.game.board.BoardAdRepository;
-import dev.mugloar.backend.game.board.BoardService;
 import dev.mugloar.backend.game.board.BoardSnapshot;
-import dev.mugloar.backend.game.board.BoardSnapshotRepository;
 import dev.mugloar.backend.game.session.GameSession;
 import dev.mugloar.backend.game.session.GameSessionLocks;
 import dev.mugloar.backend.game.session.GameSessionRepository;
-import dev.mugloar.backend.game.session.GameSessionService;
 import dev.mugloar.backend.game.session.GameStats;
-import dev.mugloar.backend.game.solve.SolveAttempt;
-import dev.mugloar.backend.game.solve.SolveAttemptRepository;
-import dev.mugloar.backend.game.solve.SolveService;
 import dev.mugloar.backend.integration.mugloar.GameApiException.FailureKind;
 import dev.mugloar.backend.integration.mugloar.GameApiException;
 import dev.mugloar.backend.integration.mugloar.GameApiExchangeMetadata;
 import dev.mugloar.backend.integration.mugloar.GameApiResult;
 import dev.mugloar.backend.integration.mugloar.GameApiSession;
 import dev.mugloar.backend.integration.mugloar.MugloarClient;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.api.BeforeEach;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -32,21 +27,19 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
-import static dev.mugloar.backend.integration.mugloar.GameApiException.FailureKind.*;
 import static dev.mugloar.backend.game.GameServiceException.Code.*;
+import static dev.mugloar.backend.integration.mugloar.GameApiException.FailureKind.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
-class GameServiceTest {
+class SolveServiceTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Mock private MugloarClient client;
     @Mock private GameSessionRepository sessions;
-    @Mock private BoardSnapshotRepository snapshots;
     @Mock private BoardAdRepository ads;
     @Mock private SolveAttemptRepository attempts;
     private SolveService service;
@@ -92,51 +85,6 @@ class GameServiceTest {
             null
     );
     private final BoardAd ad = new BoardAd(UUID.randomUUID(), board, "ad", "Original terms", 10, 7, null, null);
-
-    @Test
-    void startsAndPersistsAManualSessionWithInitialStats() throws Exception {
-        when(client.start(any())).thenReturn(result("""
-                {"gameId":"upstream","lives":3,"gold":0,"level":0,"score":0,"highScore":150,"turn":0}
-                """));
-        when(sessions.save(any())).thenAnswer(call -> call.getArgument(0));
-
-        GameSession started = new GameSessionService(client, sessions).startManualGame();
-
-        verify(client).start(new GameApiSession(started.getId(), "MANUAL"));
-        assertThat(started.getStartExchangeId()).isEqualTo(exchange.exchangeId());
-        assertThat(started.getStatus()).isEqualTo("ACTIVE");
-        assertThat(started.getStats().getLives()).isEqualTo(3);
-        assertThat(started.getStats().getHighScore()).isEqualTo(150);
-        verifyNoMoreInteractions(client);
-    }
-
-    @Test
-    void capturesBoardAndPreservesExtraFields() throws Exception {
-        when(sessions.findForUpdate(sessionId)).thenReturn(Optional.of(session));
-        when(client.messages(apiSession, "upstream")).thenReturn(result("""
-                [{"adId":"ad","message":"New terms","reward":"12","expiresIn":6,"encrypted":null}]
-                """));
-
-        var boards = new BoardService(
-                client,
-                new GameSessionLocks(sessions),
-                snapshots,
-                ads
-        );
-        var captured = boards.captureBoard(sessionId);
-
-        assertThat(captured.snapshotId()).isEqualTo(session.getCurrentBoardId()).isNotEqualTo(boardId);
-        assertThat(captured.snapshotId()).isEqualTo(exchange.exchangeId());
-        assertThat(captured.messages()).singleElement().satisfies(savedAd -> {
-            assertThat(savedAd.getSnapshot().getExchangeId()).isEqualTo(exchange.exchangeId());
-            assertThat(savedAd.getSnapshot().getCapturedTurn()).isEqualTo(2);
-            assertThat(savedAd.getReward()).isEqualTo(12);
-            assertThat(savedAd.getDifficultyLabel()).isNull();
-            assertThat(savedAd.getExtraFields()).containsOnlyKeys("encrypted");
-            verify(snapshots).saveAndFlush(savedAd.getSnapshot());
-        });
-        verify(ads).saveAll(captured.messages());
-    }
 
     @Test
     void rejectsStaleSelectionBeforeDispatch() {
