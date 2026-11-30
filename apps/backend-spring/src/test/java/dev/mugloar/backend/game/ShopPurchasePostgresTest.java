@@ -1,5 +1,6 @@
 package dev.mugloar.backend.game;
 
+import dev.mugloar.backend.game.purchase.PurchaseAttempt;
 import dev.mugloar.backend.game.shop.ShopSnapshotRepository;
 import dev.mugloar.backend.integration.mugloar.GameApiException;
 import dev.mugloar.backend.integration.mugloar.GameApiExchangeMetadata;
@@ -11,6 +12,7 @@ import java.util.UUID;
 
 import static dev.mugloar.backend.game.GameHttpFixtures.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.groups.Tuple.tuple;
 import static org.mockito.Mockito.*;
 
 class ShopPurchasePostgresTest extends GameHttpTestSupport {
@@ -70,25 +72,56 @@ class ShopPurchasePostgresTest extends GameHttpTestSupport {
                 .isEqualTo("New item");
         assertThat(shopSnapshots.findById(first).orElseThrow().getExchangeOrder()).isEqualTo(2);
         assertCurrentSnapshots(id, null, first);
-        when(client.buy(apiSession(id), "upstream", first, "hpot")).thenReturn(result(3, """
+        var firstOutcome = result(3, """
                 {"shoppingSuccess":true,"gold":58,"lives":4,"level":3,"turn":5}
-                """));
+                """);
+        var repeatOutcome = result(5, """
+                {"shoppingSuccess":false,"gold":58,"lives":4,"level":3,"turn":5}
+                """);
+        when(client.buy(apiSession(id), "upstream", first, "hpot")).thenReturn(firstOutcome, repeatOutcome);
         var success = buyOverHttp(id, first);
         UUID firstAttempt = fieldId(success, "attemptId");
         assertJson(success, 200, """
                 {"attemptId":"%s","sessionId":"%s","shoppingSuccess":true,"status":"ACTIVE","closeReason":null,
                   "gold":58,"lives":4,"level":3,"score":0,"highScore":0,"turn":5}
                 """.formatted(firstAttempt, id));
+        assertCurrentSnapshots(id, null, first);
 
+        // Reuse the same offer after a new board capture and commit the observed rejection.
+        UUID board = captureBoardOverHttp(id, 4, boardWithOneAd("Between purchases", 12));
+        assertCurrentSnapshots(id, board, first);
+        var repeat = buyOverHttp(id, first);
+        UUID repeatAttempt = fieldId(repeat, "attemptId");
+        assertJson(repeat, 200, """
+                {"attemptId":"%s","sessionId":"%s","shoppingSuccess":false,"status":"ACTIVE","closeReason":null,
+                  "gold":58,"lives":4,"level":3,"score":0,"highScore":0,"turn":5}
+                """.formatted(repeatAttempt, id));
+        assertCurrentSnapshots(id, null, first);
+        assertThat(purchases().findHistory(id))
+                .extracting(PurchaseAttempt::getExchangeId, PurchaseAttempt::getExchangeOrder)
+                .containsExactly(
+                        tuple(firstOutcome.exchange().exchangeId(), 3L),
+                        tuple(repeatOutcome.exchange().exchangeId(), 5L)
+                );
+
+        // A successful refresh replaces the selection without removing the original offer history.
         jdbc.update("update shop_item set description = ? where id = ?", "Curated potion", "hpot");
-        UUID second = stubShop(id, 4, """
+        UUID second = stubShop(id, 6, """
                 [{"id":"hpot","name":"Repriced potion","cost":75}]
                 """);
         assertJson(send("GET", path(id) + "/shop", null), 200, """
                 {"shopSnapshotId":"%s","items":[
                   {"id":"hpot","name":"Repriced potion","cost":75,"description":"Curated potion"}]}
                 """.formatted(second));
-        when(client.buy(apiSession(id), "upstream", second, "hpot")).thenReturn(result(5, """
+        assertCurrentSnapshots(id, null, second);
+        assertError(buyOverHttp(id, first), 409, "STALE_SELECTION", false);
+        verify(client, times(2)).buy(apiSession(id), "upstream", first, "hpot");
+        assertThat(purchases().findHistory(id))
+                .extracting(PurchaseAttempt::getId)
+                .containsExactly(firstAttempt, repeatAttempt);
+        assertCurrentSnapshots(id, null, second);
+
+        when(client.buy(apiSession(id), "upstream", second, "hpot")).thenReturn(result(7, """
                 {"shoppingSuccess":false,"gold":57,"lives":3,"level":2,"turn":6}
                 """));
         var rejection = buyOverHttp(id, second);
@@ -98,8 +131,9 @@ class ShopPurchasePostgresTest extends GameHttpTestSupport {
                   "gold":57,"lives":3,"level":2,"score":0,"highScore":0,"turn":6}
                 """.formatted(secondAttempt, id));
         assertSavedState(id, "ACTIVE", null, 3, 57, 0, 0, 6);
+        assertCurrentSnapshots(id, null, second);
 
-        // Insert an older dispatch after both HTTP buys and read the history of a past session.
+        // Insert an older dispatch after the HTTP buys and read the history of a past session.
         UUID inserted = UUID.randomUUID();
         jdbc.update("""
                 insert into purchase_attempt (id, offer_id, session_id, item_id, exchange_id, exchange_order,
@@ -117,6 +151,10 @@ class ShopPurchasePostgresTest extends GameHttpTestSupport {
                    "shoppingSuccess":true,"errorCode":null,
                    "before":{"gold":0,"lives":3,"level":2,"turn":0},
                    "after":{"gold":58,"lives":4,"level":3,"turn":5}},
+                  {"attemptId":"%s","shopSnapshotId":"%s","itemId":"hpot","itemName":"Potion","cost":50,
+                   "shoppingSuccess":false,"errorCode":null,
+                   "before":{"gold":58,"lives":4,"level":3,"turn":5},
+                   "after":{"gold":58,"lives":4,"level":3,"turn":5}},
                   {"attemptId":"%s","shopSnapshotId":"%s","itemId":"hpot","itemName":"Repriced potion","cost":75,
                    "shoppingSuccess":false,"errorCode":null,
                    "before":{"gold":58,"lives":4,"level":3,"turn":5},
@@ -126,6 +164,8 @@ class ShopPurchasePostgresTest extends GameHttpTestSupport {
                 inserted,
                 first,
                 firstAttempt,
+                first,
+                repeatAttempt,
                 first,
                 secondAttempt,
                 second
@@ -153,8 +193,12 @@ class ShopPurchasePostgresTest extends GameHttpTestSupport {
         assertError(send("POST", buyPath + "missing", "{\"shopSnapshotId\":\"" + shop + "\"}"),
                 409, "STALE_SELECTION", false);
         verify(client, never()).buy(any(), any(), any(), any());
+        var shopSnapshots = bean(ShopSnapshotRepository.class);
+        long snapshotCount = shopSnapshots.count();
         doThrow(notFound).when(client).shop(apiSession(id), "upstream");
         assertError(send("GET", path(id) + "/shop", null), 502, "UPSTREAM_ERROR", false);
+        assertCurrentSnapshots(id, board, shop);
+        assertThat(shopSnapshots.count()).isEqualTo(snapshotCount);
         var archiveFailure = mock(GameApiException.class);
         when(archiveFailure.kind()).thenReturn(GameApiException.FailureKind.REQUEST_ARCHIVE);
         doThrow(archiveFailure).when(client).buy(apiSession(id), "upstream", shop, "hpot");
@@ -180,7 +224,7 @@ class ShopPurchasePostgresTest extends GameHttpTestSupport {
         assertThat(attempt.getHttpStatus()).isEqualTo(404);
         assertThat(attempt.getExchangeId()).isEqualTo(exchange.exchangeId());
         assertThat(attempt.getExchangeOrder()).isEqualTo(exchange.dispatchOrder());
-        assertCurrentSnapshots(id, null, null);
+        assertCurrentSnapshots(id, null, shop);
         assertSavedState(id, "ACTIVE", null, 0, 3, 4, 5, 1);
         assertJson(readPurchaseHistoryOverHttp(id), 200, """
                 {"sessionId":"%s","attempts":[

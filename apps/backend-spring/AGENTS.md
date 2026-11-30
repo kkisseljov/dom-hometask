@@ -15,6 +15,12 @@ Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, 
 - Keep an external client in an integration package named for the provider. For example, `integration.mugloar.MugloarClient` owns Mugloar calls and exchange capture, while `infrastructure.http.HttpTransport` remains provider-independent.
 - When moving HTTP handlers into separate controllers, reuse request parsing and error translation. For example, game controllers use `GameRequestIds` with `CanonicalUuidParser`. Verify malformed input and the expected error JSON through each affected route.
 
+## Workflow readability
+
+- Qualify enum values at references in workflow code. For example, use `DeliveryOutcome.REJECTED` and `RunStopReason.INTERRUPTED` so the value's role is visible where it is used. An enum switch already identifies the type in its selector, so its case labels may stay unqualified.
+- When a runner grows, give execution, confirmed state transitions, and reporting identifiable owners. For example, `DeliveryRunner` selects a command and decides when to stop, `DeliveryActionExecutor` calls the workflow service, and `DeliveryRunState` applies confirmed results. Build one read-only decision view from run state per arbitration pass. A report that a step was skipped belongs to reporting or progress, with no executable command.
+- Construct a simple result where its fields are known. For example, `new DeliveryResult(DeliveryOutcome.COMPLETED, receiptId)` keeps the outcome and receipt visible. Extract a helper when it owns a shared policy, such as translating a workflow failure into a result.
+
 ## Workflow transactions
 
 - Document which service entry point opens the transaction, which helper acquires locks, and when the locks are released. For example, `UserProfileService.updateProfile` opens a write transaction and calls a helper whose Javadoc requires a caller transaction and specifies that the profile row stays locked through commit.
@@ -49,6 +55,7 @@ For example, `features/user-profile/db.changelog-user-profile-202602221930-creat
 ## Review checks
 
 - The Spring review session owns technical review and this file. Follow the [shared workflow](../../AGENTS.md#handoff-and-review) to brief the implementer, review the work, and issue a polishing brief. After polishing, clarify Spring guidance based on recurring findings and verify it with the next implementation session.
+- In the first review of a fresh implementation, record which relevant conventions the session applied and which still needed polishing. Compare the diff with the existing rule before adding a new example.
 - Follow one route from its controller method to its service call and response record. Check that the route is easy to find and that the response record shows the JSON fields and any explicit null handling.
 - When changing handler visibility, check that Spring still registers the routes, binds requests, and invokes exception handlers through HTTP. Check the IDE visibility inspection when available.
 - Verify binding and serialization through HTTP when moving either responsibility. For example, exercise a malformed profile ID, a valid ID for a missing profile, and a successful update. Check the contracted statuses and JSON fields. Read persisted state after the response in a separate transaction when commit behavior matters. Run the PostgreSQL suites using the [backend README](README.md#verification-on-disposable-postgresql) and report passed, failed, and skipped counts.

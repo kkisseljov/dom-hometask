@@ -7,7 +7,7 @@ docker compose up -d --wait postgres
 .\mvnw.cmd spring-boot:run
 ```
 
-In IntelliJ, import `pom.xml` as a Maven project, select JDK 25, set the run configuration working directory to `apps/backend-spring`, and run `dev.mugloar.backend.BackendApplication` with the VM option `-Duser.timezone=UTC`. Maven sets the same option for the application and tests because PostgreSQL JDBC sends the JVM time zone during connection startup and the container can reject legacy host time zone names. PostgreSQL listens on loopback. Set `POSTGRES_PORT` for both Compose and Spring if port 5432 is in use. Spring applies the [Liquibase master changelog](src/main/resources/db/changelog/db.changelog-master.xml) and then Hibernate validates the mapping. Spring initializes session, board, solve, and shop persistence at startup.
+In IntelliJ, import `pom.xml` as a Maven project, select JDK 25, set the application run configuration working directory to the repository root, and run `dev.mugloar.backend.BackendApplication` with the VM option `-Duser.timezone=UTC`. Maven also runs the application from the repository root so manual play and the CLI share the same archive directory. Maven sets the same VM option for the application and tests because PostgreSQL JDBC sends the JVM time zone during connection startup and the container can reject legacy host time zone names. PostgreSQL listens on loopback. Set `POSTGRES_PORT` for both Compose and Spring if port 5432 is in use. Spring applies the [Liquibase master changelog](src/main/resources/db/changelog/db.changelog-master.xml) and then Hibernate validates the mapping. Spring initializes session, board, solve, and shop persistence at startup.
 
 ## Verification on disposable PostgreSQL
 
@@ -17,7 +17,7 @@ Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker runn
 .\mvnw.cmd clean test
 ```
 
-Expect 45 passing tests, including 18 gameplay HTTP cases. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
+Expect 60 passing tests, including 18 gameplay HTTP cases and 15 automated player cases. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
 For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Leave database environment variables unset and run the JUnit configuration.
 
@@ -35,6 +35,33 @@ Run all five PostgreSQL HTTP suites with the selector below, or use one class na
 
 ```powershell
 .\mvnw.cmd "-Dtest=SessionBoardPostgresTest,SolvePostgresTest,ShopPurchasePostgresTest,ReputationPostgresTest,GameActionContentionPostgresTest" test
+```
+
+## Automated play
+
+List the available profiles from `apps/backend-spring`. Listing needs no database or upstream connection.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--list-autoplay-profiles"
+```
+
+Start the local database and launch a fresh automated game using the configured upstream game API.
+
+```powershell
+docker compose up -d --wait postgres
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=random-with-shop-v2"
+```
+
+The CLI uses a non-web Spring context. One automated run can hold the database-wide lease at a time. The default pause is 200 ms between upstream actions. Append `--autoplay-delay-ms=<milliseconds>` inside the Maven application arguments to configure it.
+
+The profile can buy from turn 5 and waits at least five confirmed turns after the turn at which it dispatched its last Buy. A valid rejection counts as an attempt. When no offer is affordable, the player continues solving and reconsiders after the next confirmed outcome. Shop offers are reused across purchases.
+
+The CLI emits JSON action and summary lines alongside Spring and Maven logs. The summary reports the saved session ID when available, the stop reason, final confirmed stats, and the first confirmed turn at or above 1,000 points. Running out of lives or eligible missions exits successfully, including below 1,000. An execution failure exits nonzero. The Maven and IntelliJ launch instructions use the root `.game-exchanges` directory for both manual and automated sessions. The NDJSON `playMode` field identifies the mode.
+
+The focused automation suites exercise the profile, the CLI, and the real gameplay workflows with Testcontainers PostgreSQL and a loopback upstream.
+
+```powershell
+.\mvnw.cmd "-Dtest=AutoPlayProfileTest,AutoPlayCliTest,AutoPlayPostgresTest" test
 ```
 
 ## Manual gameplay API and service
@@ -61,7 +88,7 @@ The [session](src/test/java/dev/mugloar/backend/game/session/GameSessionServiceT
 
 [ShopService](src/main/java/dev/mugloar/backend/game/shop/ShopService.java) captures and selects shop snapshots. [PurchaseService](src/main/java/dev/mugloar/backend/game/purchase/PurchaseService.java) dispatches Buy against the selected shop offer and reads saved purchases for [PurchaseHistoryController](src/main/java/dev/mugloar/backend/game/purchase/PurchaseHistoryController.java). The [Stage 2 HTTP contract](../../DOMAIN.md#stage-2-http-contract-for-review) defines the routes and response examples. Shop IDs match the listing's archive exchange UUID. Each attempt links to the selected offer, which retains its observed name and price.
 
-A dispatched Buy clears both current snapshots. The attempt and any returned stat changes commit together, including when the recorded outcome is unknown. A dispatched Solve clears the board and keeps the current shop available while the session remains eligible. The PostgreSQL HTTP suite includes the Shop and Buy workflows.
+A dispatched Buy clears the current board and keeps the current shop snapshot on success, rejection, and unknown outcome. The attempt and any returned stat changes commit together. A pre-dispatch rejection keeps both snapshots. A successful Shop capture replaces the current snapshot, and a failed capture preserves it. A Buy using a replaced snapshot returns `409 STALE_SELECTION` before dispatch and creates no attempt. A dispatched Solve also clears the board and keeps the current shop available while the session remains eligible. The PostgreSQL HTTP suite includes the Shop and Buy workflows.
 
 ## Reputation and saved observations
 

@@ -118,7 +118,7 @@ public class PurchaseService {
             String errorCode,
             GameStats after
     ) {
-        session.invalidateShop();
+        // The board can change after dispatch. Only a successful Shop capture replaces the offers.
         session.invalidateBoard();
         return attempts.save(new PurchaseAttempt(
                 UUID.randomUUID(),

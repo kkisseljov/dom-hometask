@@ -1,0 +1,18 @@
+package dev.mugloar.backend.automation.decision;
+
+import dev.mugloar.backend.game.board.BoardService.NoticeBoard;
+import dev.mugloar.backend.game.reputation.ReputationObservation;
+import dev.mugloar.backend.game.session.GameStats;
+import dev.mugloar.backend.game.shop.ShopResponse;
+
+/** The confirmed state, known snapshots, and run progress shared by all rules in one decision step. */
+public record DecisionContext(
+        GameStats stats,
+        NoticeBoard board,
+        ShopCapture shop,
+        Integer lastBuyDispatchTurn,
+        ReputationObservation latestReputation
+) {
+    /** Pairs a shop snapshot with the confirmed turn at capture. */
+    public record ShopCapture(ShopResponse response, int turn) {}
+}

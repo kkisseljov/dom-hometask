@@ -1,0 +1,20 @@
+package dev.mugloar.backend.automation;
+
+import dev.mugloar.backend.automation.decision.AutoPlayAction;
+
+import static dev.mugloar.backend.automation.decision.AutoPlayAction.*;
+
+/** Stable CLI event labels for lifecycle steps and gameplay actions. */
+enum RunnerEventKind {
+    START, CAPTURE_BOARD, SOLVE, CAPTURE_SHOP, BUY, STOP;
+
+    /** Maps a typed gameplay command to its reporting label. */
+    static RunnerEventKind forAction(AutoPlayAction action) {
+        return switch (action) {
+            case CaptureBoard ignored -> CAPTURE_BOARD;
+            case CaptureShop ignored -> CAPTURE_SHOP;
+            case SolveMission ignored -> SOLVE;
+            case BuyItem ignored -> BUY;
+        };
+    }
+}

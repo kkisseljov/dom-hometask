@@ -99,19 +99,40 @@ Automated play is the next implementation priority after S2-06 closes Stage 2. U
 
 | ID | Task | Session / target | Status | Depends on |
 | --- | --- | --- | --- | --- |
-| S3-01 | Implement a runnable Spring player and measure an initial strategy against the 1,000-point target. | Spring / `apps/backend-spring` | Planned | S2-06 |
+| S3-01 | Verify shop snapshot reuse in Spring and deliver a runnable CLI player. | Spring / `apps/backend-spring` | Done | S2-06. Accepted after Spring and main-session review. See verification below. |
+| S3-02 | Add the `random-with-healing-v1` profile. | Spring / `apps/backend-spring` | Planned | S3-01 |
+| S3-03 | Build the mission difficulty catalog, estimate refresh command, and read API. | Spring / `apps/backend-spring` | Planned | Saved Solve attempts |
+| S3-04 | Add the difficulty table and Stage 3 navigation. | Vue / `apps/frontend-vue` | Planned | Final S3-03 read contract |
+| S3-05 | Add a profile that selects missions using observed success estimates and rewards. | Spring / `apps/backend-spring` | Planned | S3-02, S3-03 and reviewed sample coverage |
+| S3-06 | Investigate decoded ad IDs and upstream Solve compatibility. | Spring / exploratory QA | Planned | Archived examples and a disposable game |
+| S3-07 | Measure independent live runs and verify the automated score target. | Developer / manual QA | Planned | Start with S3-01 and S3-02. Repeat after S3-05. |
+
+The first S3-01 checkpoint changes only the Spring shop snapshot lifetime. Verify repeated Buy against the same current snapshot, preservation on failed Shop capture, replacement after successful capture, pre-dispatch rejection of the old snapshot, and preserved attempt history and board invalidation. Verify successful, rejected, and unknown Buy outcomes with mocked upstream and real PostgreSQL. Keep HTTP paths and payloads. Review this checkpoint before implementing the runner. Track [Vue snapshot reuse](#vue-shop-snapshot-reuse) separately after Spring verification.
 
 Proposed placement: an `automation` package owns the command entry point, run loop, and selection strategy. The runner calls the existing workflow services for Start, Messages, Solve, Shop, and Buy. Each service owns its transaction. The runner publishes structured action events to the CLI. A later HTTP stream can consume the same events. Include the session ID, action, outcome, last known turn and stats, and latest known reputation when available.
 
 Allow one active automated run across launchers that share the database. Acquire the run lock before Start and release it when play stops or the process loses its database connection. Keep the run lock separate from gameplay transaction locks. Game `play_mode` identifies automated sessions, while gameplay `status` can remain `ACTIVE` after the runner has stopped. A dedicated PostgreSQL advisory lock held on a connection for the run is one implementation option. Send upstream requests sequentially with a configurable pause, initially 200 ms, between the completion of one call and dispatch of the next.
 
-For the first slice, use one documented CLI command to start a fresh automated game. Fetch a fresh board, randomly select an unencoded ad, and submit it against that board's snapshot. At each five-turn threshold, fetch the shop and randomly buy one affordable offer when available. Record the random seed and strategy version. Continue until lives reach zero, recording the first turn at or above 1,000 points. If there is no eligible ad or an upstream failure stops play, report the reason and last observed stats. Keep the automated mode visible in persistence and the archive. HTTP launch, reputation investigation, encoded ads, and a Vue screen are follow-ups.
+The [CLI](apps/backend-spring/README.md) runs `random-with-shop-v2`. The profile selects a random eligible mission and considers a random affordable Buy from turn five. It reuses current offers and waits at least five confirmed turns between Buy dispatches, counted from the pre-dispatch turn. An unaffordable opportunity remains open. See the [profile rules](DOMAIN.md#proposed-automated-strategy-selection) for the active behavior. Preserve the first confirmed turn at or above 1,000 and the final confirmed stats. HTTP launch, reputation investigation, and a Vue screen are follow-ups.
 
-Verify the loop with a mocked upstream, including a successful Solve, a scheduled shop visit, a loss of life, a score crossing 1,000, and exit at zero lives. Verify that a second launch sends no Start and that a failure with an unknown mutation outcome exits without automatically repeating the action. Then measure a small set of independent live runs and report the strategy, session IDs, final scores, stop reasons, and the fraction reaching 1,000.
+Report execution failures through the CLI stop reason and a nonzero exit status. Finishing below target is a normal result. Count failed starts without a saved session separately. Use `strategy_version` for the profile key and defer its rename and persistent run termination status.
+
+### S3-01 verification
+
+The final Spring run passed 60 tests, including 15 automation cases, with zero failures or skips. The main session reviewed Surefire and the assertions for pre-dispatch purchase spacing, continued eligibility after an unaffordable turn, shop snapshot reuse, exact archive references, lease and pacing, milestone tracking, and unknown outcomes without retry. After the working-directory change, an offline Maven command listed the active v2 profile. The developer confirmed a live v2 launch and use of the shared root archive. The archive merge verified hashes for the 14 moved files.
+
+The five independent v1 runs reached 1,000 in one case. A comparable v2 series remains a follow-up. Record profile, session IDs, final scores, stop reasons, and the fraction reaching 1,000 for each measured series.
 
 Add Spring diagnostic logging during Stage 3. Include upstream dispatch and response status, archive writes, session transitions, and persistence outcomes. Include the operation, local session ID, and exchange ID when available. Report a database write as committed only after commit. Keep raw exchange bodies in NDJSON.
 
-Use the random baseline to collect observations across difficulty labels. For the first analysis, report success, failure, and unknown counts per label and estimate success probability from attempts with known outcomes. Review sample sizes before using the estimates in a ranking strategy.
+### Stage 3 handoff priorities
+
+- **S3-02 is the next Spring implementation brief.** Reuse the runner and random mission rule. Add `HealAtOneLife` to prioritize `hpot` when one life remains and the offer is affordable. The profile has no scheduled purchases. Verify the decision priority, shop capture when needed, missing or unaffordable potions, and no repeated dispatch after a rejected or unknown Buy.
+- **S3-03 planning can begin with existing data.** Build the [difficulty catalog and empirical estimates](DOMAIN.md#proposed-analytics-views) from committed Solve attempts. Start with an explicit recalculation command and a read API for labels, outcome counts, nullable estimates, and calculation time. Verify repeatable refresh, discovery of new labels, and exclusion of unknown outcomes from the estimate denominator. Agree on the observable contract before the Vue handoff.
+- **S3-04** uses Home, History, and Analytics as working labels. Home keeps manual start and adds an automated launch placeholder. Reserve an automated session view and a History placeholder. Analytics displays the difficulty table, including sample counts and states for missing estimates. Verify the page against fixtures for the agreed Spring read API.
+- **S3-05** uses one set of estimates per run. Define the fallback for missing or sparse estimates before handing off implementation. Compare estimated mission selection with random selection under the same purchase rules.
+- **S3-06 can run independently.** Verify decoding by marker against archived examples and use a disposable game to check which ID upstream Solve accepts. Retain the original board and archive exchange. Use the findings to scope a separate implementation task for selecting encoded ads.
+- **S3-07 starts with a comparable v2 series and the healing profile.** Keep profile versions, request delay, and run counts explicit. Report final scores, stop reasons, session IDs, and the share of started games reaching 1,000. Report failed starts separately. Use the results to assess R2 and decide which strategy changes to test next.
 
 ## Test infrastructure follow-up
 
@@ -123,7 +144,9 @@ A Docker access denial failed the full run and the focused Solve unit suite stil
 
 These are planned slices. Give their implementation tasks IDs and briefs once their scope is ready.
 
+### Vue shop snapshot reuse
+
+After the Spring checkpoint is verified, prepare a separate Vue follow-up to retain current offers after Buy and refresh them on explicit capture or recovery from `STALE_SELECTION`. Preserve the board invalidation and purchase history refresh behavior. The current Vue flow remains usable with a fresh shop capture between purchases.
+
 - Implement offline NDJSON import and verify that importing the same game twice restores history without duplicates.
-- Revisit encoded ads after the first automated run. Verify the accepted Solve ID format before adding support, then test whether successful solves change `underworld` reputation.
-- Build the first analytics view from observed solve attempts.
 - Verify both adventures, including responsive and cross-browser play, and prepare the public repository and run instructions.

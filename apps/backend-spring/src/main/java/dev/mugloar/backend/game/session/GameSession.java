@@ -61,10 +61,6 @@ public class GameSession {
         lastResponseAt = respondedAt;
     }
 
-    public void invalidateShop() {
-        currentShopId = null;
-    }
-
     public void captureBoard(UUID snapshotId, Instant respondedAt) {
         currentBoardId = snapshotId;
         lastResponseAt = respondedAt;

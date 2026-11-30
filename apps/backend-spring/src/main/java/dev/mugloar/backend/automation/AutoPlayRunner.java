@@ -1,0 +1,191 @@
+package dev.mugloar.backend.automation;
+
+import dev.mugloar.backend.automation.profile.AutoPlayProfile;
+import dev.mugloar.backend.game.session.GameSessionService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+/**
+ * Controls Start, pacing, action selection, and termination for one automated run.
+ */
+@Service
+@Slf4j
+@RequiredArgsConstructor
+class AutoPlayRunner {
+
+    static final Duration DEFAULT_DELAY = Duration.ofMillis(200);
+
+    private final AutoPlayRunLock runLock;
+    private final GameSessionService sessions;
+    private final AutoPlayActionExecutor actions;
+
+    /**
+     * Acquires the run lease and returns a summary of the last confirmed state.
+     */
+    RunnerSummary run(
+            AutoPlayProfile profile,
+            Duration delay,
+            AutoPlayPause pause,
+            Consumer<RunnerActionEvent> events
+    ) {
+        var state = new AutoPlayRunState();
+        RunStopReason reason;
+        String lockOperation = "acquire";
+        try (var lease = runLock.tryAcquire()) {
+            lockOperation = "release";
+            reason = lease == null
+                    ? RunStopReason.RUN_IN_PROGRESS
+                    : play(
+                    profile,
+                    delay,
+                    pause,
+                    events,
+                    state,
+                    lease
+            );
+        } catch (SQLException failure) {
+            log.error("Failed to {} automated run lock for session {}", lockOperation, state.getSessionId(), failure);
+            reason = RunStopReason.LOCK_ERROR;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            reason = RunStopReason.INTERRUPTED;
+        }
+        return new RunnerSummary(
+                state.getSessionId(),
+                profile.key(),
+                reason,
+                state.getStats(),
+                state.getFirstTargetTurn()
+        );
+    }
+
+    /**
+     * Starts under the lease and reevaluates the rules after each confirmed action.
+     */
+    private RunStopReason play(
+            AutoPlayProfile profile,
+            Duration delay,
+            AutoPlayPause pause,
+            Consumer<RunnerActionEvent> events,
+            AutoPlayRunState state,
+            AutoPlayRunLock.Lease lease
+    ) throws InterruptedException {
+        if (isLeaseLost(lease, state.getSessionId())) {
+            return RunStopReason.LOCK_LOST;
+        }
+        var start = AutoPlayActionExecutor.executeWorkflow(RunnerEventKind.START, state.getSessionId(), () -> {
+            state.confirmStart(sessions.startAutomatedGame(profile.key()));
+            return new AutoPlayActionResult(AutoPlayActionOutcome.COMPLETED, null, null);
+        });
+        emit(
+                events,
+                state,
+                profile.key(),
+                RunnerEventKind.START,
+                "Start a fresh automated game",
+                start
+        );
+        if (start.outcome() == AutoPlayActionOutcome.FAILED) {
+            return RunStopReason.START_FAILED;
+        }
+        checkInterrupted();
+
+        while (state.getStats().getLives() > 0) {
+            var beforeDispatch = state.context();
+            var selection = profile.decide(beforeDispatch);
+            if (selection.isEmpty()) {
+                emit(
+                        events,
+                        state,
+                        profile.key(),
+                        RunnerEventKind.STOP,
+                        "No eligible mission",
+                        new AutoPlayActionResult(AutoPlayActionOutcome.COMPLETED, null, null)
+                );
+                return RunStopReason.NO_ELIGIBLE_MISSION;
+            }
+            pause.waitFor(delay);
+            if (isLeaseLost(lease, state.getSessionId())) {
+                return RunStopReason.LOCK_LOST;
+            }
+
+            var decision = selection.get();
+            var result = actions.executeAction(decision.action(), state, beforeDispatch);
+            emit(
+                    events,
+                    state,
+                    profile.key(),
+                    RunnerEventKind.forAction(decision.action()),
+                    decision.reason(),
+                    result
+            );
+            switch (result.outcome()) {
+                case UNKNOWN -> {
+                    return RunStopReason.UNKNOWN_OUTCOME;
+                }
+                case FAILED -> {
+                    return RunStopReason.ACTION_FAILED;
+                }
+                default -> {
+                }
+            }
+            checkInterrupted();
+        }
+        return RunStopReason.NO_LIVES;
+    }
+
+    /**
+     * Reports an action or lifecycle step with the current confirmed state.
+     */
+    private static void emit(
+            Consumer<RunnerActionEvent> events,
+            AutoPlayRunState state,
+            String profile,
+            RunnerEventKind kind,
+            String reason,
+            AutoPlayActionResult result
+    ) {
+        events.accept(new RunnerActionEvent(
+                state.getSessionId(),
+                profile,
+                kind,
+                reason,
+                result.outcome(),
+                state.getStats(),
+                state.context().latestReputation(),
+                result.attemptId(),
+                result.error()
+        ));
+    }
+
+    /**
+     * Stops the run before further dispatch when interrupted.
+     */
+    private static void checkInterrupted() throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException();
+        }
+    }
+
+    /**
+     * Checks the original connection before dispatch and treats validation errors as loss of the lease.
+     */
+    private static boolean isLeaseLost(AutoPlayRunLock.Lease lease, UUID sessionId) throws InterruptedException {
+        checkInterrupted();
+        boolean valid;
+        try {
+            valid = lease.isValid();
+        } catch (SQLException failure) {
+            log.error("Failed to validate automated run lock for session {}", sessionId, failure);
+            valid = false;
+        }
+        checkInterrupted();
+        return !valid;
+    }
+}

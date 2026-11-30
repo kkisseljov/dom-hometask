@@ -102,7 +102,7 @@ class GameActionContentionPostgresTest extends GameHttpTestSupport {
         assertThat(purchases().findById(attempt).orElseThrow().getExchangeId())
                 .isEqualTo(outcome.exchange().exchangeId());
         assertSavedState(id, "ACTIVE", null, 4, 0, 0, 0, 1);
-        assertCurrentSnapshots(id, null, null);
+        assertCurrentSnapshots(id, null, shop);
         assertError(solveOverHttp(id, board), 409, "STALE_SELECTION", false);
         verify(client, never()).solve(any(), any(), any(), any());
         verify(client).buy(apiSession(id), "upstream", shop, "hpot");

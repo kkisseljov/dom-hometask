@@ -30,7 +30,20 @@ public class GameSessionService {
      */
     @Transactional
     public GameSession startManualGame() {
-        var apiSession = new GameApiSession(UUID.randomUUID(), "MANUAL");
+        return startGame("MANUAL", null);
+    }
+
+    /** Uses the same Start transaction and archive behavior as manual play. */
+    @Transactional
+    public GameSession startAutomatedGame(String profileKey) {
+        if (profileKey == null || profileKey.isBlank()) {
+            throw new GameServiceException(INVALID_REQUEST, "An automated profile is required.");
+        }
+        return startGame("AUTOMATED", profileKey);
+    }
+
+    private GameSession startGame(String playMode, String profileKey) {
+        var apiSession = new GameApiSession(UUID.randomUUID(), playMode);
         GameSession session;
         try {
             GameApiResult result = client.start(apiSession);
@@ -39,7 +52,7 @@ public class GameSessionService {
                     GameApiPayload.id(result.payload(), "gameId"),
                     result.exchange().exchangeId(),
                     apiSession.playMode(),
-                    null,
+                    profileKey,
                     "ACTIVE",
                     null,
                     Instant.now(),

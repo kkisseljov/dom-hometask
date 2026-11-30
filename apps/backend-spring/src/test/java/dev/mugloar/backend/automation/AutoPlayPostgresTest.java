@@ -1,0 +1,564 @@
+package dev.mugloar.backend.automation;
+
+import dev.mugloar.backend.automation.profile.AutoPlayProfile;
+import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
+import dev.mugloar.backend.automation.rules.SolveRandomMission;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import dev.mugloar.backend.BackendApplication;
+import dev.mugloar.backend.game.session.GameSessionRepository;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
+import java.util.random.RandomGenerator;
+
+import static dev.mugloar.backend.automation.AutoPlayActionOutcome.REJECTED;
+import static dev.mugloar.backend.automation.AutoPlayActionOutcome.UNKNOWN;
+import static dev.mugloar.backend.automation.RunStopReason.*;
+import static dev.mugloar.backend.automation.RunnerEventKind.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class AutoPlayPostgresTest {
+
+    private static final String BOARD = """
+            [{"adId":"encoded","message":"Encoded","reward":15,"expiresIn":5,"encrypted":1},
+             {"adId":"mission","message":"Mission","reward":100,"expiresIn":5}]
+            """;
+    private static final String SHOP = """
+            [{"id":"hpot","name":"Potion","cost":50},{"id":"expensive","name":"Upgrade","cost":51}]
+            """;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Duration FAST_DELAY = Duration.ofMillis(7);
+    private static final ConcurrentLinkedQueue<Reply> REPLIES = new ConcurrentLinkedQueue<>();
+    private static final List<String> REQUESTS = new CopyOnWriteArrayList<>();
+
+    @TempDir
+    static Path archive;
+    private static PostgreSQLContainer postgres;
+    private static HttpServer upstream;
+    private static ConfigurableApplicationContext context;
+
+    @BeforeAll
+    static void startApplication() throws Exception {
+        postgres = new PostgreSQLContainer("postgres:17.12");
+        postgres.start();
+        upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/", exchange -> {
+            try (exchange) {
+                REQUESTS.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath());
+                Reply reply = REPLIES.poll();
+                byte[] body = (reply == null ? "{}" : reply.body()).getBytes(UTF_8);
+
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(reply == null ? 500 : reply.status(), body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        upstream.start();
+        context = new SpringApplicationBuilder(BackendApplication.class)
+                .web(WebApplicationType.NONE)
+                .run(applicationArgs());
+    }
+
+    @AfterAll
+    static void stopApplication() {
+        try (var database = postgres; var application = context) {
+            if (upstream != null) {
+                upstream.stop(0);
+            }
+        }
+    }
+
+    @Test
+    void jumpsWithoutCatchUpAndCountsRejectedBuyTowardTheInterval() throws Exception {
+        var replies = List.of(
+                start(3, 0, 0, 0),
+                board(BOARD),
+                solve(200, solvePayload(false, 2, 50, 1_000, 11)),
+                shop(SHOP),
+                buy(200, buyPayload(false, 2, 50, 12)),
+                board(BOARD),
+                solve(200, solvePayload(true, 2, 50, 1_050, 16)),
+                buy(200, buyPayload(true, 3, 0, 17)),
+                board(BOARD),
+                solve(200, solvePayload(false, 0, 0, 1_100, 18))
+        );
+        prepare(replies);
+        var events = new ArrayList<RunnerActionEvent>();
+
+        // Assert default pacing between completed workflows, including after observed rejections.
+        var pauses = new ArrayList<Duration>();
+        var summary = run(AutoPlayRunner.DEFAULT_DELAY, delay -> {
+            assertThat(requestsSeen()).isEqualTo(pauses.size() + 1);
+            assertThat(events.getLast().stats()).isNotNull();
+            pauses.add(delay);
+        }, events::add);
+        assertRequests(replies);
+        assertThat(pauses).hasSize(9).containsOnly(Duration.ofMillis(200));
+
+        assertThat(events)
+                .extracting(RunnerActionEvent::action)
+                .containsExactly(
+                        START,
+                        CAPTURE_BOARD,
+                        SOLVE,
+                        CAPTURE_SHOP,
+                        BUY,
+                        CAPTURE_BOARD,
+                        SOLVE,
+                        BUY,
+                        CAPTURE_BOARD,
+                        SOLVE
+                );
+        assertThat(events.get(2).outcome()).isEqualTo(REJECTED);
+        assertThat(events.get(4).outcome()).isEqualTo(REJECTED);
+        assertThat(events.get(4).stats().getTurn()).isEqualTo(12);
+
+        assertThat(summary.stopReason()).isEqualTo(NO_LIVES);
+        assertThat(summary.firstTargetTurn()).isEqualTo(11);
+        assertThat(summary.stats().getScore()).isEqualTo(1_100);
+
+        // Check committed session, attempts and archive references outside the workflow transactions.
+        UUID id = summary.sessionId();
+        var saved = context.getBean(GameSessionRepository.class).findById(id).orElseThrow();
+        assertThat(saved.getPlayMode()).isEqualTo("AUTOMATED");
+        assertThat(saved.getStrategyVersion()).isEqualTo("random-with-shop-v2");
+        assertThat(saved.getStats().getLives()).isZero();
+        assertThat(saved.getStats().getTurn()).isEqualTo(18);
+        assertThat(saved.getStats().getScore()).isEqualTo(1_100);
+        assertThat(saved.getCurrentBoardId()).isNull();
+
+        var archiveRequests = archiveRequests(id);
+        assertThat(archiveRequests).hasSize(10)
+                .allSatisfy(entry -> assertThat(entry.path("playMode").asText()).isEqualTo("AUTOMATED"));
+        String shopId = exchangeId(archiveRequests.get(3));
+        assertThat(saved.getCurrentShopId()).hasToString(shopId);
+        assertThat(archiveRequests.get(4).path("snapshotId").asText()).isEqualTo(shopId);
+        assertThat(archiveRequests.get(7).path("snapshotId").asText()).isEqualTo(shopId);
+        assertThat(archiveRequests.get(2).path("snapshotId").asText()).isEqualTo(exchangeId(archiveRequests.get(1)));
+        assertThat(archiveRequests.get(6).path("snapshotId").asText()).isEqualTo(exchangeId(archiveRequests.get(5)));
+        assertThat(archiveRequests.get(9).path("snapshotId").asText()).isEqualTo(exchangeId(archiveRequests.get(8)));
+
+        assertThat(jdbc().queryForList("""
+                select a.exchange_order, a.shopping_success, a.exchange_id, a.before_turn, o.snapshot_id, o.cost
+                from purchase_attempt a join shop_offer o on a.offer_id = o.id
+                where a.session_id = ? order by a.exchange_order
+                """, id)).satisfiesExactly(
+                row -> {
+                    assertThat(row).containsEntry("exchange_order", 5L).containsEntry("shopping_success", false);
+                    assertThat(row).containsEntry("before_turn", 11);
+                    assertThat(row).containsEntry("exchange_id", UUID.fromString(exchangeId(archiveRequests.get(4))));
+                    assertThat(row).containsEntry("snapshot_id", UUID.fromString(shopId)).containsEntry("cost", 50);
+                },
+                row -> {
+                    assertThat(row).containsEntry("exchange_order", 8L).containsEntry("shopping_success", true);
+                    assertThat(row).containsEntry("before_turn", 16);
+                    assertThat(row).containsEntry("exchange_id", UUID.fromString(exchangeId(archiveRequests.get(7))));
+                    assertThat(row).containsEntry("snapshot_id", UUID.fromString(shopId)).containsEntry("cost", 50);
+                }
+        );
+        assertThat(jdbc().queryForList("""
+                select a.exchange_id from solve_attempt a
+                join board_ad ad on a.board_ad_id = ad.id
+                join board_snapshot b on b.id = ad.snapshot_id
+                where b.session_id = ? order by a.exchange_order
+                """, UUID.class, id)).containsExactly(
+                UUID.fromString(exchangeId(archiveRequests.get(2))),
+                UUID.fromString(exchangeId(archiveRequests.get(6))),
+                UUID.fromString(exchangeId(archiveRequests.get(9)))
+        );
+    }
+
+    @Test
+    void buysAtTurnsSixAndElevenAfterAnUnaffordableTurnFive() throws Exception {
+        var replies = List.of(
+                start(3, 0, 0, 5),
+                shop(SHOP),
+                board(BOARD),
+                solve(200, solvePayload(true, 3, 50, 50, 6)),
+                buy(200, buyPayload(true, 3, 0, 7)),
+                board(BOARD),
+                solve(200, solvePayload(true, 2, 50, 100, 10)),
+                board(BOARD),
+                solve(200, solvePayload(true, 1, 50, 150, 11)),
+                buy(200, buyPayload(false, 0, 50, 12))
+        );
+        prepare(replies);
+        var events = new ArrayList<RunnerActionEvent>();
+        var pauses = new ArrayList<Duration>();
+
+        // Shop wins against the missing board. Solve can make a later purchase affordable.
+        var summary = run(FAST_DELAY, pauses::add, events::add);
+        assertRequests(replies);
+        assertThat(events).extracting(RunnerActionEvent::action)
+                .containsExactly(START, CAPTURE_SHOP, CAPTURE_BOARD, SOLVE, BUY, CAPTURE_BOARD, SOLVE,
+                        CAPTURE_BOARD, SOLVE, BUY);
+        assertThat(pauses).hasSize(9).containsOnly(FAST_DELAY);
+        assertThat(summary.stopReason()).isEqualTo(NO_LIVES);
+
+        // Both attempts link to the same Shop exchange. The first response reports turn 7.
+        var archived = archiveRequests(summary.sessionId());
+        String shopId = exchangeId(archived.get(1));
+        assertThat(archived.get(4).path("snapshotId").asText()).isEqualTo(shopId);
+        assertThat(archived.get(9).path("snapshotId").asText()).isEqualTo(shopId);
+        assertThat(jdbc().queryForList("""
+                select before_turn from purchase_attempt where session_id = ? order by exchange_order
+                """, Integer.class, summary.sessionId())).containsExactly(6, 11);
+    }
+
+    @Test
+    void profileWithoutPurchaseSchedulePlaysMissionsAtAShopThreshold() {
+        var replies = List.of(start(3, 50, 0, 5), board(BOARD), solve(200, solvePayload(false, 0, 50, 0, 6)));
+        prepare(replies);
+        var random = RandomGenerator.getDefault();
+        var profile = new AutoPlayProfile("mission-only", List.of(new SolveRandomMission(random)));
+        var events = new ArrayList<RunnerActionEvent>();
+
+        var summary = run(profile, FAST_DELAY, delay -> {}, events::add);
+
+        assertRequests(replies);
+        assertThat(events).extracting(RunnerActionEvent::action).containsExactly(START, CAPTURE_BOARD, SOLVE);
+        assertThat(summary.profile()).isEqualTo("mission-only");
+        assertThat(summary.stopReason()).isEqualTo(NO_LIVES);
+    }
+
+    @Test
+    void staleBuyStopsBeforeDispatchAndCreatesNoAttempt() throws Exception {
+        var replies = List.of(start(3, 50, 25, 5), shop(SHOP));
+        prepare(replies);
+        var events = new ArrayList<RunnerActionEvent>();
+        var summary = run(FAST_DELAY, delay -> {}, event -> {
+            events.add(event);
+            if (event.action() == CAPTURE_SHOP) {
+                jdbc().update("update game_session set current_shop_id = null where id = ?", event.sessionId());
+            }
+        });
+
+        assertRequests(replies);
+        assertThat(summary.stopReason()).isEqualTo(ACTION_FAILED);
+        assertThat(events.getLast().action()).isEqualTo(BUY);
+        assertThat(events.getLast().error()).isEqualTo("STALE_SELECTION");
+        assertThat(events.getLast().attemptId()).isNull();
+        assertThat(archiveRequests(summary.sessionId())).hasSize(2);
+        assertThat(jdbc().queryForObject("""
+                select count(*) from purchase_attempt where session_id = ?
+                """, Long.class, summary.sessionId())).isZero();
+    }
+
+    @Test
+    void interruptedUnknownBuyCommitsOnceAndReleasesLease() {
+        var replies = List.of(start(3, 50, 25, 5), shop(SHOP), buy(502, "{}"));
+        prepare(replies);
+        var events = new ArrayList<RunnerActionEvent>();
+        var pauses = new ArrayList<Duration>();
+        RunnerSummary summary;
+        try {
+            summary = run(FAST_DELAY, pauses::add, event -> {
+                events.add(event);
+                if (event.outcome() == UNKNOWN) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+
+        // Failed upstream Buy has a committed unknown attempt and no following dispatch.
+        assertRequests(replies);
+        assertThat(pauses).containsExactly(FAST_DELAY, FAST_DELAY);
+        assertThat(summary.stopReason()).isEqualTo(UNKNOWN_OUTCOME);
+        assertThat(summary.stats().getScore()).isEqualTo(25);
+        assertThat(summary.stats().getGold()).isEqualTo(50);
+        var unknown = events.getLast();
+        assertThat(unknown.action()).isEqualTo(BUY);
+        assertThat(unknown.outcome()).isEqualTo(UNKNOWN);
+        assertThat(unknown.sessionId()).isEqualTo(summary.sessionId());
+        assertThat(unknown.stats()).isSameAs(summary.stats());
+        assertThat(jdbc().queryForMap("""
+                select shopping_success, error_code, after_gold from purchase_attempt where id = ?
+                """, unknown.attemptId()))
+                .containsEntry("shopping_success", null)
+                .containsEntry("error_code", "UPSTREAM_ERROR")
+                .containsEntry("after_gold", null);
+
+        assertLaterRunAcquiresLease();
+    }
+
+    @Test
+    void unknownSolveCommitsOnceAndPreservesLastConfirmedStats() {
+        var replies = List.of(start(2, 10, 10, 1), board(BOARD), solve(404, "{}"));
+        prepare(replies);
+        var events = new ArrayList<RunnerActionEvent>();
+        var summary = run(FAST_DELAY, delay -> {}, events::add);
+
+        assertRequests(replies);
+        assertThat(summary.stopReason()).isEqualTo(UNKNOWN_OUTCOME);
+        assertThat(summary.stats().getLives()).isEqualTo(2);
+        assertThat(summary.stats().getTurn()).isEqualTo(1);
+        var unknown = events.getLast();
+        assertThat(unknown.action()).isEqualTo(SOLVE);
+        assertThat(unknown.outcome()).isEqualTo(UNKNOWN);
+        assertThat(jdbc().queryForMap("select success, error_code from solve_attempt where id = ?", unknown.attemptId()))
+                .containsEntry("success", null)
+                .containsEntry("error_code", "UPSTREAM_NOT_FOUND");
+        var saved = context.getBean(GameSessionRepository.class).findById(summary.sessionId()).orElseThrow();
+        assertThat(saved.getStatus()).isEqualTo("INTERRUPTED");
+        assertThat(saved.getCurrentBoardId()).isNull();
+        assertThat(saved.getStats().getScore()).isEqualTo(10);
+    }
+
+    @Test
+    void competingLauncherCannotDispatchStartAndNormalCompletionReleasesLease() {
+        var replies = List.of(start(3, 0, 0, 0), board("[]"));
+        prepare(replies);
+
+        // The nested launcher obtains a separate physical connection while the first run holds the lease.
+        var competing = new ArrayList<RunnerSummary>();
+        var summary = run(FAST_DELAY, delay -> {}, event -> {
+            if (event.action() == START) {
+                competing.add(run(FAST_DELAY, ignored -> {}, ignored -> {}));
+            }
+        });
+        assertRequests(replies);
+        assertThat(competing).singleElement().satisfies(result -> {
+            assertThat(result.stopReason()).isEqualTo(RUN_IN_PROGRESS);
+            assertThat(result.sessionId()).isNull();
+        });
+        assertThat(summary.stopReason()).isEqualTo(NO_ELIGIBLE_MISSION);
+
+        assertLaterRunAcquiresLease();
+    }
+
+    @Test
+    void lostLockConnectionStopsBeforeAnotherDispatch() {
+        var replies = List.of(start(3, 0, 0, 0));
+        prepare(replies);
+
+        // Terminate the only two-key advisory lock owner during pacing.
+        var summary = run(FAST_DELAY, delay -> {
+            var terminated = jdbc().queryForList("""
+                    select pg_terminate_backend(pid, 5000) from pg_locks
+                    where locktype = 'advisory' and objsubid = 2
+                      and database = (select oid from pg_database where datname = current_database())
+                    """, Boolean.class);
+            assertThat(terminated).containsExactly(true);
+        }, event -> {});
+        assertRequests(replies);
+        assertThat(summary.stopReason()).isEqualTo(LOCK_LOST);
+        assertThat(summary.sessionId()).isNotNull();
+
+        assertLaterRunAcquiresLease();
+    }
+
+    @Test
+    void interruptionDuringPacingStopsBeforeAnotherDispatchAndReleasesLease() {
+        var replies = List.of(start(3, 0, 0, 0));
+        prepare(replies);
+        try {
+            var summary = run(FAST_DELAY, delay -> { throw new InterruptedException(); }, event -> {});
+            assertRequests(replies);
+            assertThat(summary.stopReason()).isEqualTo(INTERRUPTED);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        assertLaterRunAcquiresLease();
+    }
+
+    @Test
+    void cliRunsWithTheRealContextAndReportsNormalAndFailedStarts() throws Exception {
+        // A milestone reached at Start is retained when the fresh board has no eligible mission.
+        var replies = List.of(start(3, 0, 1_000, 0), board("""
+                [{"adId":"encoded","message":"Encoded","reward":15,"expiresIn":5,"encrypted":1}]
+                """));
+        prepare(replies);
+        var output = new ByteArrayOutputStream();
+        assertThat(runCli(output)).isZero();
+        assertRequests(replies);
+        var lines = output.toString(UTF_8).lines().toList();
+        var actions = new ArrayList<String>();
+        for (String line : lines.subList(0, lines.size() - 1)) {
+            var event = JSON.readTree(line);
+            assertThat(event.required("type").asText()).isEqualTo("action");
+            var payload = event.required("payload");
+            assertThat(payload.properties()).extracting(java.util.Map.Entry::getKey)
+                    .containsExactlyInAnyOrder(
+                            "sessionId",
+                            "profile",
+                            "action",
+                            "reason",
+                            "outcome",
+                            "stats",
+                            "latestReputation",
+                            "attemptId",
+                            "error"
+                    );
+            actions.add(payload.required("action").asText());
+            assertThat(payload.required("outcome").asText()).isEqualTo("COMPLETED");
+        }
+        assertThat(actions).containsExactly("START", "CAPTURE_BOARD", "STOP");
+        var normal = outputSummary(output);
+        assertThat(normal.properties()).extracting(java.util.Map.Entry::getKey)
+                .containsExactlyInAnyOrder("sessionId", "profile", "stopReason", "stats", "firstTargetTurn");
+        assertThat(normal.path("stopReason").asText()).isEqualTo("NO_ELIGIBLE_MISSION");
+        assertThat(normal.path("firstTargetTurn").asInt(-1)).isZero();
+        assertThat(normal.path("profile").asText()).isEqualTo("random-with-shop-v2");
+        UUID sessionId = UUID.fromString(normal.required("sessionId").asText());
+        var saved = context.getBean(GameSessionRepository.class).findById(sessionId).orElseThrow();
+        assertThat(saved.getStrategyVersion()).isEqualTo("random-with-shop-v2");
+
+        // A rejected Start is a CLI failure and commits no session.
+        long before = context.getBean(GameSessionRepository.class).count();
+        var fail = List.of(new Reply("POST /game/start", 503, "{}"));
+        prepare(fail);
+        output.reset();
+        assertThat(runCli(output)).isEqualTo(1);
+        assertRequests(fail);
+        var failure = outputSummary(output);
+        assertThat(failure.path("sessionId").isNull()).isTrue();
+        assertThat(failure.path("stopReason").asText()).isEqualTo("START_FAILED");
+        assertThat(context.getBean(GameSessionRepository.class).count()).isEqualTo(before);
+    }
+
+    private static int runCli(ByteArrayOutputStream output) {
+        var args = new ArrayList<>(List.of(applicationArgs()));
+        args.addAll(List.of("--autoplay", "--profile=random-with-shop-v2", "--autoplay-delay-ms=0"));
+        return AutoPlayCli.execute(args.toArray(String[]::new), new PrintStream(output), System.err);
+    }
+
+    private static JsonNode outputSummary(ByteArrayOutputStream output) throws Exception {
+        var lines = output.toString(UTF_8).lines().toList();
+        var summary = JSON.readTree(lines.getLast());
+        assertThat(summary.path("type").asText()).isEqualTo("summary");
+        return summary.path("payload");
+    }
+
+    private static String[] applicationArgs() {
+        return new String[]{
+                "--spring.datasource.url=" + postgres.getJdbcUrl(),
+                "--spring.datasource.username=" + postgres.getUsername(),
+                "--spring.datasource.password=" + postgres.getPassword(),
+                "--game.api.base-url=http://127.0.0.1:" + upstream.getAddress().getPort(),
+                "--game.api.archive-directory=" + archive
+        };
+    }
+
+    private static void assertLaterRunAcquiresLease() {
+        var replies = List.of(start(0, 0, 0, 0));
+        prepare(replies);
+        var summary = run(FAST_DELAY, delay -> {}, event -> {});
+        assertRequests(replies);
+        assertThat(summary.stopReason()).isEqualTo(NO_LIVES);
+        assertThat(summary.sessionId()).isNotNull();
+    }
+
+    private static RunnerSummary run(
+            Duration delay,
+            AutoPlayPause pause,
+            Consumer<RunnerActionEvent> events
+    ) {
+        return run(RandomWithShopProfile.create(RandomGenerator.getDefault()), delay, pause, events);
+    }
+
+    private static RunnerSummary run(
+            AutoPlayProfile profile,
+            Duration delay,
+            AutoPlayPause pause,
+            Consumer<RunnerActionEvent> events
+    ) {
+        var runner = context.getBean(AutoPlayRunner.class);
+        return runner.run(profile, delay, pause, events);
+    }
+
+    private static List<JsonNode> archiveRequests(UUID sessionId) throws Exception {
+        var requests = new ArrayList<JsonNode>();
+        for (String line : Files.readAllLines(archive.resolve(sessionId + ".ndjson"))) {
+            var entry = JSON.readTree(line);
+            if ("request".equals(entry.path("event").asText())) {
+                requests.add(entry);
+            }
+        }
+        return requests;
+    }
+
+    private static String exchangeId(JsonNode entry) {
+        return entry.required("exchangeId").asText();
+    }
+
+    private static JdbcTemplate jdbc() {
+        return context.getBean(JdbcTemplate.class);
+    }
+
+    private static void prepare(List<Reply> replies) {
+        REQUESTS.clear();
+        REPLIES.clear();
+        REPLIES.addAll(replies);
+    }
+
+    private static int requestsSeen() {
+        return REQUESTS.size();
+    }
+
+    private static void assertRequests(List<Reply> replies) {
+        assertThat(REQUESTS).containsExactlyElementsOf(replies.stream().map(Reply::request).toList());
+        assertThat(REPLIES).isEmpty();
+    }
+
+    private static Reply start(int lives, int gold, int score, int turn) {
+        return new Reply("POST /game/start", 200, """
+                {"gameId":"game","lives":%d,"gold":%d,"level":2,"score":%d,"highScore":%d,"turn":%d}
+                """.formatted(lives, gold, score, score, turn));
+    }
+
+    private static Reply board(String body) {
+        return new Reply("GET /game/messages", 200, body);
+    }
+
+    private static Reply shop(String body) {
+        return new Reply("GET /game/shop", 200, body);
+    }
+
+    private static Reply buy(int status, String body) {
+        return new Reply("POST /game/shop/buy/hpot", status, body);
+    }
+
+    private static Reply solve(int status, String body) {
+        return new Reply("POST /game/solve/mission", status, body);
+    }
+
+    private static String solvePayload(boolean success, int lives, int gold, int score, int turn) {
+        return """
+                {"success":%s,"message":"Observed","lives":%d,"gold":%d,"score":%d,"highScore":%d,"turn":%d}
+                """.formatted(success, lives, gold, score, score, turn);
+    }
+
+    private static String buyPayload(boolean success, int lives, int gold, int turn) {
+        return """
+                {"shoppingSuccess":%s,"lives":%d,"gold":%d,"level":2,"turn":%d}
+                """.formatted(success, lives, gold, turn);
+    }
+
+    private record Reply(String request, int status, String body) {}
+}
