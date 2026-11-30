@@ -7,19 +7,19 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectReader;
 import dev.mugloar.backend.BackendApplication;
-import dev.mugloar.backend.game.api.GameApiClient;
-import dev.mugloar.backend.game.api.GameApiException;
-import dev.mugloar.backend.game.api.GameApiExchangeMetadata;
-import dev.mugloar.backend.game.api.GameApiResult;
-import dev.mugloar.backend.game.api.GameApiSession;
-import dev.mugloar.backend.game.history.BoardAdRepository;
-import dev.mugloar.backend.game.history.BoardSnapshotRepository;
-import dev.mugloar.backend.game.history.GameSessionRepository;
-import dev.mugloar.backend.game.history.SolveAttempt;
-import dev.mugloar.backend.game.history.SolveAttemptRepository;
-import dev.mugloar.backend.game.shop.PurchaseAttemptRepository;
+import dev.mugloar.backend.game.board.BoardAdRepository;
+import dev.mugloar.backend.game.board.BoardSnapshotRepository;
+import dev.mugloar.backend.game.purchase.PurchaseAttemptRepository;
 import dev.mugloar.backend.game.reputation.ReputationObservationRepository;
+import dev.mugloar.backend.game.session.GameSessionRepository;
 import dev.mugloar.backend.game.shop.ShopSnapshotRepository;
+import dev.mugloar.backend.game.solve.SolveAttempt;
+import dev.mugloar.backend.game.solve.SolveAttemptRepository;
+import dev.mugloar.backend.integration.mugloar.GameApiException;
+import dev.mugloar.backend.integration.mugloar.GameApiExchangeMetadata;
+import dev.mugloar.backend.integration.mugloar.GameApiResult;
+import dev.mugloar.backend.integration.mugloar.GameApiSession;
+import dev.mugloar.backend.integration.mugloar.MugloarClient;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -82,7 +82,7 @@ class GameControllerPostgresTest {
 
     private static ConfigurableApplicationContext context;
     private static String baseUrl;
-    private static GameApiClient client;
+    private static MugloarClient client;
     private static GameSessionRepository sessions;
     private static BoardSnapshotRepository snapshots;
     private static BoardAdRepository ads;
@@ -102,7 +102,7 @@ class GameControllerPostgresTest {
                 );
         int port = ((WebServerApplicationContext) context).getWebServer().getPort();
         baseUrl = "http://127.0.0.1:" + port;
-        client = context.getBean("mockGameApiClient", GameApiClient.class);
+        client = context.getBean("mockGameApiClient", MugloarClient.class);
         sessions = context.getBean(GameSessionRepository.class);
         snapshots = context.getBean(BoardSnapshotRepository.class);
         ads = context.getBean(BoardAdRepository.class);
@@ -127,7 +127,7 @@ class GameControllerPostgresTest {
 
     @Test
     void restoresSavedStateAndReplacesBoardsIncludingEmptyCaptures() throws Exception {
-        // Start and restore without calling Messages, even through implicit HEAD handling.
+        // Start and restore without calling Messages.
         UUID id = start();
         String session = sessionJson(id, "ACTIVE", "null", 3, 0, 0, 0, 0);
         assertJson(send("GET", path(id), null), 200, session);
@@ -135,11 +135,10 @@ class GameControllerPostgresTest {
                 """
                 {"sessionId":"%s","attempts":[]}
                 """.formatted(id));
-        assertThat(send("HEAD", path(id) + "/messages", null).statusCode()).isEqualTo(405);
         verify(client).start(apiSession(id));
         verifyNoMoreInteractions(client);
 
-        // An empty board gets a new ID, becomes current and leaves the old ad stored.
+        // GET saves the Messages exchange as the current snapshot.
         UUID first = stubBoard(id, 2, board("First ad", 9));
         var response = send("GET", path(id) + "/messages", null);
         assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
@@ -149,6 +148,18 @@ class GameControllerPostgresTest {
                 """.formatted(first, AD));
         assertThat(snapshots.findCurrent(id).orElseThrow().getId()).isEqualTo(first);
 
+        // HEAD must neither dispatch nor write a snapshot when a board is already selected.
+        long snapshotCount = snapshots.count();
+        var head = send("HEAD", path(id) + "/messages", null);
+        assertThat(head.statusCode()).isEqualTo(405);
+        assertThat(head.headers().firstValue("Allow")).contains("GET");
+
+        assertThat(snapshots.count()).isEqualTo(snapshotCount);
+        assertThat(snapshots.findCurrent(id).orElseThrow().getId()).isEqualTo(first);
+        verify(client).messages(apiSession(id), "upstream");
+        verifyNoMoreInteractions(client);
+
+        // An empty capture replaces the selection and keeps the prior ad stored.
         UUID empty = stubBoard(id, 3, "[]");
         response = send("GET", path(id) + "/messages", null);
         assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
@@ -202,6 +213,10 @@ class GameControllerPostgresTest {
                   "score":4,"highScore":5,"turn":1}
                 """.formatted(attemptId, id));
         assertThat(attempts.findHistory(id)).extracting(SolveAttempt::getId).containsExactly(attemptId);
+        var recorded = attempts.findById(attemptId).orElseThrow();
+        assertThat(recorded.getExchangeId()).isEqualTo(outcome.exchange().exchangeId());
+        assertThat(recorded.getExchangeOrder()).isEqualTo(outcome.exchange().dispatchOrder());
+
         assertThat(snapshots.findCurrent(id)).isEmpty();
         assertSavedState(id, "ACTIVE", null, 2, 3, 4, 5, 1);
         assertJson(send("GET", path(id), null), 200, sessionJson(id, "ACTIVE", "null", 2, 3, 4, 5, 1));
@@ -231,10 +246,11 @@ class GameControllerPostgresTest {
         UUID completedId = fieldId(completed, "attemptId");
 
         UUID latest = fetchBoard(id, 6, board("Updated", 18));
+        var exchange = new GameApiExchangeMetadata(UUID.randomUUID(), 7);
         var failure = mock(GameApiException.class);
         when(failure.kind()).thenReturn(kind);
         when(failure.httpStatus()).thenReturn(404);
-        when(failure.exchange()).thenReturn(new GameApiExchangeMetadata(UUID.randomUUID(), 7));
+        when(failure.exchange()).thenReturn(exchange);
         when(client.solve(apiSession(id), "upstream", latest, AD)).thenThrow(failure);
 
         // Both 404s commit an unknown outcome. Only the HTTP status failure closes the session.
@@ -242,6 +258,9 @@ class GameControllerPostgresTest {
         assertError(response, httpStatus, code, true);
         UUID attemptId = fieldId(response, "attemptId");
         var recorded = attempts.findById(attemptId).orElseThrow();
+        assertThat(recorded.getExchangeId()).isEqualTo(exchange.exchangeId());
+        assertThat(recorded.getExchangeOrder()).isEqualTo(exchange.dispatchOrder());
+
         assertThat(recorded.getHttpStatus()).isEqualTo(404);
         assertThat(recorded.getErrorCode()).isEqualTo(code);
         assertThat(recorded.getSuccess()).isNull();
@@ -310,6 +329,7 @@ class GameControllerPostgresTest {
     void rejectsMalformedRequestsAndDistinguishesUnknownSessions() throws Exception {
         assertError(send("GET", PATH + "/bad-id", null), 400, "INVALID_REQUEST", false);
         assertError(send("GET", PATH + "/1-1-1-1-1/history", null), 400, "INVALID_REQUEST", false);
+        assertError(send("GET", PATH + "/1-1-1-1-1/shop/history", null), 400, "INVALID_REQUEST", false);
         assertError(send("GET", PATH + "/%20", null), 400, "INVALID_REQUEST", false);
         UUID unknown = UUID.fromString("abcdef01-2345-6789-abcd-ef0123456789");
         assertError(send("GET", path(unknown) + "%20", null), 400, "INVALID_REQUEST", false);
@@ -318,6 +338,7 @@ class GameControllerPostgresTest {
                 404, "SESSION_NOT_FOUND", false);
         assertError(send("GET", path(unknown) + "/messages", null), 404, "SESSION_NOT_FOUND", false);
         assertError(send("GET", path(unknown) + "/history", null), 404, "SESSION_NOT_FOUND", false);
+        assertError(purchaseHistory(unknown), 404, "SESSION_NOT_FOUND", false);
         assertError(solve(unknown, UUID.randomUUID()), 404, "SESSION_NOT_FOUND", false);
 
         String solvePath = path(unknown) + "/solve/" + AD;
@@ -429,6 +450,7 @@ class GameControllerPostgresTest {
         assertThat(jdbc.queryForObject("select description from shop_item where id = 'newarmor'", String.class))
                 .isEqualTo("New item");
         assertThat(shopSnapshots.findById(first).orElseThrow().getExchangeOrder()).isEqualTo(2);
+        assertCurrentSnapshots(id, null, first);
         when(client.buy(apiSession(id), "upstream", first, "hpot")).thenReturn(result(3, """
                 {"shoppingSuccess":true,"gold":58,"lives":4,"level":3,"turn":5}
                 """));
@@ -545,9 +567,10 @@ class GameControllerPostgresTest {
         UUID shop = fetchPotion(id, 3);
         String buyPath = path(id) + "/shop/buy/";
         var notFound = mock(GameApiException.class);
+        var exchange = new GameApiExchangeMetadata(UUID.randomUUID(), 7);
         when(notFound.kind()).thenReturn(GameApiException.FailureKind.HTTP_STATUS);
         when(notFound.httpStatus()).thenReturn(404);
-        when(notFound.exchange()).thenReturn(new GameApiExchangeMetadata(UUID.randomUUID(), 7));
+        when(notFound.exchange()).thenReturn(exchange);
 
         // Invalid selections, a failed listing, and a request archive failure preserve both references.
         assertError(send("POST", buyPath + "hpot", "{}"), 400, "INVALID_REQUEST", false);
@@ -582,7 +605,8 @@ class GameControllerPostgresTest {
         UUID attemptId = fieldId(unknown, "attemptId");
         var attempt = purchases().findById(attemptId).orElseThrow();
         assertThat(attempt.getHttpStatus()).isEqualTo(404);
-        assertThat(attempt.getExchangeOrder()).isEqualTo(7);
+        assertThat(attempt.getExchangeId()).isEqualTo(exchange.exchangeId());
+        assertThat(attempt.getExchangeOrder()).isEqualTo(exchange.dispatchOrder());
         assertCurrentSnapshots(id, null, null);
         assertSavedState(id, "ACTIVE", null, 0, 3, 4, 5, 1);
         assertJson(purchaseHistory(id), 200, """
@@ -653,7 +677,7 @@ class GameControllerPostgresTest {
         upstream.start();
         try {
             var url = URI.create("http://127.0.0.1:" + upstream.getAddress().getPort() + "/api/v2");
-            var realClient = new GameApiClient(url, Duration.ofSeconds(1), Duration.ofSeconds(2), archive);
+            var realClient = new MugloarClient(url, Duration.ofSeconds(1), Duration.ofSeconds(2), archive);
             when(client.investigateReputation(any(), eq("upstream")))
                     .thenAnswer(call -> realClient.investigateReputation(call.getArgument(0), "upstream"));
 
@@ -1049,8 +1073,8 @@ class GameControllerPostgresTest {
 
         @Bean
         @Primary
-        GameApiClient mockGameApiClient() {
-            return mock(GameApiClient.class);
+        MugloarClient mockGameApiClient() {
+            return mock(MugloarClient.class);
         }
     }
 }

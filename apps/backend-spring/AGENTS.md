@@ -9,6 +9,12 @@ Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, 
 - Keep input-format parsing separate from HTTP error translation. For example, when a contract requires canonical UUID syntax, a package-private `UuidParser` can parse profile IDs from paths and JSON without depending on Spring or domain exceptions. The controller maps parse failures to the contracted response, and the service handles lookup for valid IDs.
 - Match Java visibility to how the controller is called. For a controller used through Spring MVC, prefer package-private route and exception handler methods when their HTTP records are package-private. For example, declare `UserProfileResponse profile(...)` without a visibility modifier. If a handler is part of a public Java API, use signature types accessible to its callers.
 
+## Capability boundaries
+
+- Name packages for the capability they own. A workflow that calls upstream and saves a snapshot can use `captureBoard`, while a saved read can use `readBoardSnapshots`. Keep the lock, dispatch, and persistence in the service transaction. The controller handles request binding and response mapping.
+- Keep an external client in an integration package named for the provider. For example, `integration.mugloar.MugloarClient` owns Mugloar calls and exchange capture, while `infrastructure.http.HttpTransport` remains provider-independent.
+- When moving HTTP handlers into separate controllers, reuse request parsing and error translation. For example, game controllers use `GameRequestIds` with `CanonicalUuidParser`. Verify malformed input and the expected error JSON through each affected route.
+
 ## Workflow transactions
 
 - Document which service entry point opens the transaction, which helper acquires locks, and when the locks are released. For example, `UserProfileService.updateProfile` opens a write transaction and calls a helper whose Javadoc requires a caller transaction and specifies that the profile row stays locked through commit.

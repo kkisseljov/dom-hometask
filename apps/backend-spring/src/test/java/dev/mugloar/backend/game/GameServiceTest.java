@@ -1,21 +1,25 @@
 package dev.mugloar.backend.game;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.mugloar.backend.game.api.GameApiClient;
-import dev.mugloar.backend.game.api.GameApiException;
-import dev.mugloar.backend.game.api.GameApiException.FailureKind;
-import dev.mugloar.backend.game.api.GameApiExchangeMetadata;
-import dev.mugloar.backend.game.api.GameApiResult;
-import dev.mugloar.backend.game.api.GameApiSession;
-import dev.mugloar.backend.game.history.BoardAd;
-import dev.mugloar.backend.game.history.BoardAdRepository;
-import dev.mugloar.backend.game.history.BoardSnapshot;
-import dev.mugloar.backend.game.history.BoardSnapshotRepository;
-import dev.mugloar.backend.game.history.GameSession;
-import dev.mugloar.backend.game.history.GameSessionRepository;
-import dev.mugloar.backend.game.history.GameStats;
-import dev.mugloar.backend.game.history.SolveAttempt;
-import dev.mugloar.backend.game.history.SolveAttemptRepository;
+import dev.mugloar.backend.game.board.BoardAd;
+import dev.mugloar.backend.game.board.BoardAdRepository;
+import dev.mugloar.backend.game.board.BoardService;
+import dev.mugloar.backend.game.board.BoardSnapshot;
+import dev.mugloar.backend.game.board.BoardSnapshotRepository;
+import dev.mugloar.backend.game.session.GameSession;
+import dev.mugloar.backend.game.session.GameSessionLocks;
+import dev.mugloar.backend.game.session.GameSessionRepository;
+import dev.mugloar.backend.game.session.GameSessionService;
+import dev.mugloar.backend.game.session.GameStats;
+import dev.mugloar.backend.game.solve.SolveAttempt;
+import dev.mugloar.backend.game.solve.SolveAttemptRepository;
+import dev.mugloar.backend.game.solve.SolveService;
+import dev.mugloar.backend.integration.mugloar.GameApiException.FailureKind;
+import dev.mugloar.backend.integration.mugloar.GameApiException;
+import dev.mugloar.backend.integration.mugloar.GameApiExchangeMetadata;
+import dev.mugloar.backend.integration.mugloar.GameApiResult;
+import dev.mugloar.backend.integration.mugloar.GameApiSession;
+import dev.mugloar.backend.integration.mugloar.MugloarClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -28,7 +32,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
-import static dev.mugloar.backend.game.api.GameApiException.FailureKind.*;
+import static dev.mugloar.backend.integration.mugloar.GameApiException.FailureKind.*;
 import static dev.mugloar.backend.game.GameServiceException.Code.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -40,20 +44,20 @@ class GameServiceTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    @Mock private GameApiClient client;
+    @Mock private MugloarClient client;
     @Mock private GameSessionRepository sessions;
     @Mock private BoardSnapshotRepository snapshots;
     @Mock private BoardAdRepository ads;
     @Mock private SolveAttemptRepository attempts;
-    private GameService service;
+    private SolveService service;
 
     @BeforeEach
     void createService() {
-        service = new GameService(
+        var locks = new GameSessionLocks(sessions);
+        service = new SolveService(
                 client,
-                new GameSessionService(sessions),
+                locks,
                 sessions,
-                snapshots,
                 ads,
                 attempts
         );
@@ -96,7 +100,7 @@ class GameServiceTest {
                 """));
         when(sessions.save(any())).thenAnswer(call -> call.getArgument(0));
 
-        GameSession started = service.startManualGame();
+        GameSession started = new GameSessionService(client, sessions).startManualGame();
 
         verify(client).start(new GameApiSession(started.getId(), "MANUAL"));
         assertThat(started.getStartExchangeId()).isEqualTo(exchange.exchangeId());
@@ -113,7 +117,13 @@ class GameServiceTest {
                 [{"adId":"ad","message":"New terms","reward":"12","expiresIn":6,"encrypted":null}]
                 """));
 
-        var captured = service.fetchBoard(sessionId);
+        var boards = new BoardService(
+                client,
+                new GameSessionLocks(sessions),
+                snapshots,
+                ads
+        );
+        var captured = boards.captureBoard(sessionId);
 
         assertThat(captured.snapshotId()).isEqualTo(session.getCurrentBoardId()).isNotEqualTo(boardId);
         assertThat(captured.snapshotId()).isEqualTo(exchange.exchangeId());
@@ -131,13 +141,14 @@ class GameServiceTest {
     @Test
     void rejectsStaleSelectionBeforeDispatch() {
         lockSessionForSolve();
-        when(snapshots.findCurrent(sessionId)).thenReturn(Optional.of(board));
+        UUID staleId = UUID.randomUUID();
+        when(ads.findSelected(sessionId, staleId, "ad")).thenReturn(Optional.empty());
 
         var failure = catchThrowableOfType(GameServiceException.class,
-                () -> service.solve(sessionId, UUID.randomUUID(), "ad"));
+                () -> service.solve(sessionId, staleId, "ad"));
 
         assertThat(failure.code()).isEqualTo(STALE_SELECTION);
-        verifyNoInteractions(client, ads, attempts);
+        verifyNoInteractions(client, attempts);
     }
 
     @Test
@@ -266,8 +277,7 @@ class GameServiceTest {
 
     private void stubCurrentAd(boolean dispatched) {
         lockSessionForSolve();
-        when(snapshots.findCurrent(sessionId)).thenReturn(Optional.of(board));
-        when(ads.findBySnapshotIdAndAdId(boardId, "ad")).thenReturn(Optional.of(ad));
+        when(ads.findSelected(sessionId, boardId, "ad")).thenReturn(Optional.of(ad));
         if (dispatched) {
             when(attempts.save(any())).thenAnswer(call -> call.getArgument(0));
         }

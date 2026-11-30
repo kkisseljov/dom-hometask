@@ -28,7 +28,8 @@ The main project session owns this plan, contract decisions, and joint review. T
 | S2-02 | Implement explicit reputation investigation and saved history through Spring. Retain each successful observation and its upstream exchange. | Spring / `apps/backend-spring` | Done | [Agreed reputation contract](DOMAIN.md#reputation-contract). Accepted after Spring and main-session review. See verification below. |
 | S2-03 | Add the shop route, shared game stats and reputation header, and purchase history strip using the finalized Spring contracts. | Vue / `apps/frontend-vue` | Done | S2-01, S2-02. Accepted after Vue and main-session review. See verification below. |
 | S2-04 | Manually verify board, shop listing, and reputation at zero lives and after idle time. Check purchase behavior separately on disposable games and review the NDJSON captures to inform completion and action rules. | Developer / manual QA | Done | S2-03. See manual QA evidence below. |
-| S2-05 | Reorganize the Spring backend by gameplay capability and preserve the accepted behavior. | Spring / `apps/backend-spring` | Planned | S2-02 and a committed and pushed baseline before implementation. See scope below. |
+| S2-05 | Reorganize the Spring backend by gameplay capability and preserve the accepted behavior. | Spring / `apps/backend-spring` | Done | Baseline `ab09611`. Accepted after Spring and main-session review. See verification below. |
+| S2-06 | Reorganize Spring gameplay tests by capability and extract focused fixtures and shared test setup. | Spring / `apps/backend-spring` | Planned | S2-05 and a baseline commit before implementation. |
 
 ### S2-02 verification
 
@@ -38,7 +39,7 @@ The HTTP tests check exact decimal round-tripping, committed state, repeated sam
 
 ### S2-05 scope and checkpoints
 
-Before starting implementation, commit and push the accepted gameplay baseline and record its commit hash. Use the [S2-05 reorganization brief](apps/backend-spring/S2-05-reorganization-brief.md) for the package map, route ownership, and verification details. The Spring reviewer hands it off to a fresh implementation session.
+Use baseline commit `ab09611` (`stage 2 - before refactor`) for comparison. The [S2-05 reorganization brief](apps/backend-spring/S2-05-reorganization-brief.md) records the package map, route ownership, and verification details. The Spring reviewer hands it off to a fresh implementation session.
 
 1. Move the upstream client to `integration.mugloar` as `MugloarClient` and move canonical UUID parsing to `infrastructure.http.binding.CanonicalUuidParser`. Verify request binding and exchange capture.
 2. Move entities, repositories and workflow services into the session, board, solve, shop and reputation packages. Keep one owner for shared action locking and keep transaction ownership visible at the service entry points.
@@ -46,6 +47,25 @@ Before starting implementation, commit and push the accepted gameplay baseline a
 4. Review test organization with the main session. Keep shared HTTP and PostgreSQL setup and preserve cross-capability contention scenarios. Run the full suite on disposable PostgreSQL, including the Liquibase restart test.
 
 Acceptance requires preserving the HTTP contracts, NDJSON format and dispatch ordering, PostgreSQL behavior, and existing Liquibase changeset contents and identities.
+
+Final polishing separated `game.purchase` from `game.shop`. Shop owns the catalog, snapshots, and offers. Purchase owns Buy orchestration, attempt persistence, and saved purchase history. Purchase depends on the selected shop offer, with no reverse dependency. Buy POST remains in `GameController` and the purchase history controller lives with its workflow.
+
+### S2-05 verification
+
+The main session checked the routes and error boundaries against `DOMAIN.md` and reviewed the HTTP test assertions. They cover successful and rejected purchases, rejection before upstream dispatch, committed attempts with an unknown outcome after dispatch, historical offer prices, snapshot invalidation, preserved session stats, and contention across Buy, Solve, and investigation.
+
+The final `mvnw.cmd clean test` on disposable PostgreSQL 17.12 passed 45 tests, including 18 HTTP cases, with zero failures or skips. The main session checked the saved Surefire reports and ran `git diff --check ab09611`. The baseline diff showed no migration resource changes. Liquibase applied nine changesets on startup and zero on restart. The developer reported a successful Spring and Vue walkthrough after the Purchase split.
+
+The running connector's handling of slash-bearing IDs remains deferred.
+
+### S2-06 Spring test reorganization
+
+Record the accepted post-S2-05 baseline commit before implementation. The Spring reviewer compares the resulting scenarios and assertions with that baseline and prepares a brief for a fresh implementation session.
+
+- Start with `GameControllerPostgresTest`. Group scenarios by gameplay capability and keep shared Spring startup, disposable PostgreSQL, and HTTP transport setup in test support. Keep cross-capability contention scenarios together.
+- Introduce small named fixtures for repeated test data. Keep scenario-specific values and assertions visible in the tests. Define expected HTTP responses independently of production response mappers. Preserve raw payload fixtures where exact JSON, decimals, or NDJSON matters.
+- Align unit-test names with the services under test. Review `GameServiceTest` for a move to `SolveServiceTest`.
+- Preserve production behavior and existing coverage, including verification of committed state, rejection before dispatch, unknown outcomes after dispatch, and competing actions. Run the full Spring suite against disposable PostgreSQL and report counts and any coverage differences against the accepted 45-test baseline, including 18 HTTP cases.
 
 ### S2-03 verification
 
@@ -73,11 +93,11 @@ Use the [review workflow](AGENTS.md#handoff-and-review) and the affected applica
 
 ## Stage 3 — Automated play
 
-Automated play is the next implementation priority after the S2-05 backend reorganization. Use the final service boundaries from S2-05 when preparing the implementation brief.
+Automated play is the next implementation priority after S2-06 closes Stage 2. Use the service boundaries established in S2-05 when preparing the implementation brief.
 
 | ID | Task | Session / target | Status | Depends on |
 | --- | --- | --- | --- | --- |
-| S3-01 | Implement a runnable Spring player and measure an initial strategy against the 1,000-point target. | Spring / `apps/backend-spring` | Planned | S2-05 |
+| S3-01 | Implement a runnable Spring player and measure an initial strategy against the 1,000-point target. | Spring / `apps/backend-spring` | Planned | S2-06 |
 
 Proposed placement: an `automation` package owns the command entry point, run loop, and selection strategy. The runner calls the existing workflow services for Start, Messages, Solve, Shop, and Buy. Each service owns its transaction. The runner publishes structured action events to the CLI. A later HTTP stream can consume the same events. Include the session ID, action, outcome, last known turn and stats, and latest known reputation when available.
 

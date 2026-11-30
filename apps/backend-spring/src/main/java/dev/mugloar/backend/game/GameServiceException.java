@@ -24,15 +24,15 @@ public final class GameServiceException extends RuntimeException {
     private final Code code;
     private final UUID attemptId;
 
-    GameServiceException(Code code) {
+    public GameServiceException(Code code) {
         this(code, null, null);
     }
 
-    GameServiceException(Code code, String message) {
+    public GameServiceException(Code code, String message) {
         this(code, message, null, null);
     }
 
-    GameServiceException(Code code, UUID attemptId, Throwable cause) {
+    public GameServiceException(Code code, UUID attemptId, Throwable cause) {
         this(code, code.message, attemptId, cause);
     }
 

@@ -1,12 +1,24 @@
 package dev.mugloar.backend.game;
 
+import dev.mugloar.backend.game.board.BoardResponse;
+import dev.mugloar.backend.game.board.BoardService;
+import dev.mugloar.backend.game.purchase.BuyRequest;
+import dev.mugloar.backend.game.purchase.BuyResponse;
+import dev.mugloar.backend.game.purchase.PurchaseService;
+import dev.mugloar.backend.game.reputation.ReputationObservationResponse;
+import dev.mugloar.backend.game.reputation.ReputationService;
+import dev.mugloar.backend.game.session.GameSessionService;
+import dev.mugloar.backend.game.session.SessionResponse;
+import dev.mugloar.backend.game.shop.ShopResponse;
+import dev.mugloar.backend.game.shop.ShopService;
+import dev.mugloar.backend.game.solve.SolveRequest;
+import dev.mugloar.backend.game.solve.SolveResponse;
+import dev.mugloar.backend.game.solve.SolveService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -16,14 +28,12 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
-import java.util.List;
-import java.util.UUID;
 
-import static dev.mugloar.backend.game.GameServiceException.Code.INVALID_REQUEST;
+import static dev.mugloar.backend.game.http.GameRequestIds.parseId;
 
 /**
  * Serves the manual game and shop routes. Parses request UUIDs, delegates gameplay to
- * {@link GameService} and {@link ShopService}, and sets HTTP statuses, headers, and error responses.
+ * {@link SolveService} and {@link ShopService}, and sets HTTP statuses, headers, and error responses.
  */
 @RestController
 @RequestMapping(GameController.PATH)
@@ -32,25 +42,23 @@ public class GameController {
 
     static final String PATH = "/api/v1/games";
 
-    private final GameService service;
+    private final GameSessionService sessions;
+    private final BoardService boards;
+    private final SolveService solves;
     private final ShopService shop;
+    private final PurchaseService purchases;
     private final ReputationService reputation;
 
     @PostMapping("/start")
     ResponseEntity<SessionResponse> start() {
-        var session = service.startManualGame();
+        var session = sessions.startManualGame();
         return ResponseEntity.created(URI.create(PATH + "/" + session.getId()))
                 .body(SessionResponse.from(session));
     }
 
-    @GetMapping("/{sessionId}")
-    SessionResponse session(@PathVariable String sessionId) {
-        return SessionResponse.from(service.readSession(parseId(sessionId)));
-    }
-
     @GetMapping("/{sessionId}/messages")
     ResponseEntity<BoardResponse> messages(@PathVariable String sessionId) {
-        var board = service.fetchBoard(parseId(sessionId));
+        var board = boards.captureBoard(parseId(sessionId));
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
@@ -69,21 +77,15 @@ public class GameController {
             @PathVariable String adId,
             @RequestBody SolveRequest request
     ) {
-        var result = service.solve(parseId(sessionId), parseId(request.snapshotId()), adId);
+        var result = solves.solve(parseId(sessionId), parseId(request.snapshotId()), adId);
         return SolveResponse.from(result.session(), result.attempt());
-    }
-
-    @GetMapping("/{sessionId}/history")
-    HistoryResponse history(@PathVariable String sessionId) {
-        UUID id = parseId(sessionId);
-        return HistoryResponse.from(id, service.readHistory(id));
     }
 
     @GetMapping("/{sessionId}/shop")
     ResponseEntity<ShopResponse> shop(@PathVariable String sessionId) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(shop.fetchShop(parseId(sessionId)));
+                .body(shop.captureShop(parseId(sessionId)));
     }
 
     @RequestMapping(path = "/{sessionId}/shop", method = RequestMethod.HEAD)
@@ -97,50 +99,12 @@ public class GameController {
             @PathVariable String itemId,
             @RequestBody BuyRequest request
     ) {
-        var result = shop.buy(parseId(sessionId), parseId(request.shopSnapshotId()), itemId);
+        var result = purchases.buy(parseId(sessionId), parseId(request.shopSnapshotId()), itemId);
         return BuyResponse.from(result.session(), result.attemptId(), result.shoppingSuccess());
     }
 
-    @GetMapping("/{sessionId}/shop/history")
-    PurchaseHistoryResponse purchaseHistory(@PathVariable String sessionId) {
-        UUID id = parseId(sessionId);
-        return PurchaseHistoryResponse.from(id, shop.readHistory(id));
-    }
-
     @PostMapping("/{sessionId}/investigate/reputation")
-    ReputationResponse investigateReputation(@PathVariable String sessionId) {
-        return ReputationResponse.from(reputation.investigateReputation(parseId(sessionId)));
-    }
-
-    @GetMapping("/{sessionId}/reputation/history")
-    List<ReputationResponse> reputationHistory(@PathVariable String sessionId) {
-        return reputation.readReputationHistory(parseId(sessionId)).stream()
-                .map(ReputationResponse::from)
-                .toList();
-    }
-
-    @ExceptionHandler(GameServiceException.class)
-    ResponseEntity<ErrorResponse> gameError(GameServiceException failure) {
-        var status = switch (failure.code()) {
-            case INVALID_REQUEST -> HttpStatus.BAD_REQUEST;
-            case SESSION_NOT_FOUND -> HttpStatus.NOT_FOUND;
-            case STALE_SELECTION, SOLVE_IN_PROGRESS, ACTION_IN_PROGRESS, SESSION_CLOSED, UPSTREAM_NOT_FOUND -> HttpStatus.CONFLICT;
-            case UPSTREAM_ERROR -> HttpStatus.BAD_GATEWAY;
-        };
-        return ResponseEntity.status(status)
-                .body(ErrorResponse.from(failure));
-    }
-
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    ResponseEntity<ErrorResponse> invalidBody() {
-        return gameError(new GameServiceException(INVALID_REQUEST));
-    }
-
-    private static UUID parseId(String value) {
-        try {
-            return UuidParser.parse(value);
-        } catch (IllegalArgumentException failure) {
-            throw new GameServiceException(INVALID_REQUEST);
-        }
+    ReputationObservationResponse investigateReputation(@PathVariable String sessionId) {
+        return ReputationObservationResponse.from(reputation.investigateReputation(parseId(sessionId)));
     }
 }
