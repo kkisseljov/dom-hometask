@@ -37,4 +37,10 @@ public class BoardSnapshot {
 
     @Column(name = "exchange_id", nullable = false)
     private UUID exchangeId;
+
+    @Column(name = "exchange_order")
+    private Long exchangeOrder;
+
+    @Column(name = "captured_level")
+    private Integer capturedLevel;
 }

@@ -24,12 +24,40 @@ The main project session owns this plan, contract decisions, and joint review. T
 
 | ID | Task | Session / target | Status | Depends on |
 | --- | --- | --- | --- | --- |
-| S2-01 | Implement shop listing and purchases through Spring. Persist shop offers and purchase attempts, capture upstream exchanges, and verify session updates and error behavior. | Spring / `apps/backend-spring` | Planned | Agreed shop contract |
-| S2-02 | Implement explicit reputation investigation through Spring and retain the observation and upstream exchange. | Spring / `apps/backend-spring` | Planned | Agreed reputation contract |
-| S2-03 | Add the shop and reputation actions to the game page using the finalized Spring contracts. | Vue / `apps/frontend-vue` | Planned | S2-01, S2-02 |
-| S2-04 | Manually verify board, shop listing, and reputation at zero lives and after idle time. Review the NDJSON captures to inform completion and action rules. | Developer / manual QA | Planned | S2-03 |
+| S2-01 | Implement shop listing, purchases, and a separate purchase history read through Spring. Persist the item catalog, offers, and attempts, capture upstream exchanges, and verify session updates and error behavior. | Spring / `apps/backend-spring` | Done | [Agreed shop contract](DOMAIN.md#stage-2-http-contract-for-review). Accepted after Spring review and 38 passing tests with disposable PostgreSQL. Live Shop and Buy remain for manual verification. |
+| S2-02 | Implement explicit reputation investigation and saved history through Spring. Retain each successful observation and its upstream exchange. | Spring / `apps/backend-spring` | Done | [Agreed reputation contract](DOMAIN.md#reputation-contract). Accepted after Spring and main-session review. See verification below. |
+| S2-03 | Add the shop route, shared game stats and reputation header, and purchase history strip using the finalized Spring contracts. | Vue / `apps/frontend-vue` | Done | S2-01, S2-02. Accepted after Vue and main-session review. See verification below. |
+| S2-04 | Manually verify board, shop listing, and reputation at zero lives and after idle time. Check purchase behavior separately on disposable games and review the NDJSON captures to inform completion and action rules. | Developer / manual QA | Done | S2-03. See manual QA evidence below. |
+| S2-05 | Reorganize the Spring backend by gameplay capability and preserve the accepted behavior. | Spring / `apps/backend-spring` | Planned | S2-02 and a committed and pushed baseline before implementation. See scope below. |
 
-Agree on the observable behavior and persistence scope before preparing the Spring briefs. Confirm the final Spring contracts before handing off Vue. The automated player and its strategy are the priority after the manual capabilities needed for baseline runs.
+### S2-02 verification
+
+S2-02 used separate preparation and implementation phases. Spring and the main session reviewed the implemented contract and test assertions. The saved Maven run reported 45 passing tests with zero failures or skips on disposable PostgreSQL 17.12, including 18 HTTP cases. Liquibase applied nine changesets on startup and zero on restart.
+
+The HTTP tests check exact decimal round-tripping, committed state, repeated samples, session isolation, dispatch ordering, upstream failures, and action conflicts before dispatch. The capture tests check raw NDJSON bodies and shared exchange ordering. The suite did not inject a database commit failure after archive capture. Live upstream checks remain in S2-04.
+
+### S2-05 scope and checkpoints
+
+Before starting implementation, commit and push the accepted gameplay baseline and record its commit hash. Use the [S2-05 reorganization brief](apps/backend-spring/S2-05-reorganization-brief.md) for the package map, route ownership, and verification details. The Spring reviewer hands it off to a fresh implementation session.
+
+1. Move the upstream client to `integration.mugloar` as `MugloarClient` and move canonical UUID parsing to `infrastructure.http.binding.CanonicalUuidParser`. Verify request binding and exchange capture.
+2. Move entities, repositories and workflow services into the session, board, solve, shop and reputation packages. Keep one owner for shared action locking and keep transaction ownership visible at the service entry points.
+3. Keep the six gameplay operations and both explicit HEAD handlers in `GameController`. Move saved session, Solve history, purchase history and reputation history reads into their capability controllers. Centralize HTTP error mapping and verify existing routes, JSON, status codes and headers. Add the board snapshots controller when a saved-board route has an agreed contract.
+4. Review test organization with the main session. Keep shared HTTP and PostgreSQL setup and preserve cross-capability contention scenarios. Run the full suite on disposable PostgreSQL, including the Liquibase restart test.
+
+Acceptance requires preserving the HTTP contracts, NDJSON format and dispatch ordering, PostgreSQL behavior, and existing Liquibase changeset contents and identities.
+
+### S2-03 verification
+
+The Vue reviewer independently passed the build, type check, and 54 tests across four suites. The main session reviewed the implementation and test assertions against the Spring contract and reran all 54 tests successfully. Mounted-app tests verify saved reads on entry and reload, explicit captures, same-session navigation, the Buy snapshot and outcome handling, observed spend, reputation deltas in dispatch order, and preservation of saved stats and both selections after successful and failed investigations.
+
+Mocked Chrome checks covered 1440 × 900 and 360 × 800 before the turn-cost hint was added. The polished mounted app verified the visible and accessible `Costs 1 turn.` hint. Board invalidation and automatic refresh remain deferred to later UX work.
+
+MSW verifies the encoded Buy path for a slash-bearing item ID. End-to-end `%2F` handling at the running Spring connector is deferred to a Spring check with a mocked upstream. This is a contract verification gap for slash-bearing IDs.
+
+### S2-04 manual QA
+
+The [manual observations](DOMAIN.md#manual-upstream-observations) record a run reaching 1,077 points, live purchases, immediate HTTP 410 responses from Messages, Shop, and Investigate at zero lives, and the effect of investigation on ad expiration. The developer observed the same 410 on Buy at zero lives through the upstream API directly. In a separate Spring capture with three lives and no Solve, Buy, Shop, Investigate, and Messages returned 404 after about 53 minutes without upstream requests. The exact expiry threshold, automatic completion transition, and changes to action rules remain follow-up decisions.
 
 ## Handoff and status
 
@@ -43,12 +71,31 @@ Use the [review workflow](AGENTS.md#handoff-and-review) and the affected applica
 - **Done** — Acceptance criteria are verified and fixes are complete.
 - **Blocked** — Record the blocker in the task row or linked note.
 
+## Stage 3 — Automated play
+
+Automated play is the next implementation priority after the S2-05 backend reorganization. Use the final service boundaries from S2-05 when preparing the implementation brief.
+
+| ID | Task | Session / target | Status | Depends on |
+| --- | --- | --- | --- | --- |
+| S3-01 | Implement a runnable Spring player and measure an initial strategy against the 1,000-point target. | Spring / `apps/backend-spring` | Planned | S2-05 |
+
+Proposed placement: an `automation` package owns the command entry point, run loop, and selection strategy. The runner calls the existing workflow services for Start, Messages, Solve, Shop, and Buy. Each service owns its transaction. The runner publishes structured action events to the CLI. A later HTTP stream can consume the same events. Include the session ID, action, outcome, last known turn and stats, and latest known reputation when available.
+
+Allow one active automated run across launchers that share the database. Acquire the run lock before Start and release it when play stops or the process loses its database connection. Keep the run lock separate from gameplay transaction locks. Game `play_mode` identifies automated sessions, while gameplay `status` can remain `ACTIVE` after the runner has stopped. A dedicated PostgreSQL advisory lock held on a connection for the run is one implementation option. Send upstream requests sequentially with a configurable pause, initially 200 ms, between the completion of one call and dispatch of the next.
+
+For the first slice, use one documented CLI command to start a fresh automated game. Fetch a fresh board, randomly select an unencoded ad, and submit it against that board's snapshot. At each five-turn threshold, fetch the shop and randomly buy one affordable offer when available. Record the random seed and strategy version. Continue until lives reach zero, recording the first turn at or above 1,000 points. If there is no eligible ad or an upstream failure stops play, report the reason and last observed stats. Keep the automated mode visible in persistence and the archive. HTTP launch, reputation investigation, encoded ads, and a Vue screen are follow-ups.
+
+Verify the loop with a mocked upstream, including a successful Solve, a scheduled shop visit, a loss of life, a score crossing 1,000, and exit at zero lives. Verify that a second launch sends no Start and that a failure with an unknown mutation outcome exits without automatically repeating the action. Then measure a small set of independent live runs and report the strategy, session IDs, final scores, stop reasons, and the fraction reaching 1,000.
+
+Add Spring diagnostic logging during Stage 3. Include upstream dispatch and response status, archive writes, session transitions, and persistence outcomes. Include the operation, local session ID, and exchange ID when available. Report a database write as committed only after commit. Keep raw exchange bodies in NDJSON.
+
+Use the random baseline to collect observations across difficulty labels. For the first analysis, report success, failure, and unknown counts per label and estimate success probability from attempts with known outcomes. Review sample sizes before using the estimates in a ranking strategy.
+
 ## Later stages
 
 These are planned slices. Give their implementation tasks IDs and briefs once their scope is ready.
 
 - Implement offline NDJSON import and verify that importing the same game twice restores history without duplicates.
-- Prioritize the automated player and its strategy. Use captured observations to choose a baseline and compare strategies by the share of independent runs reaching 1,000 points.
-- Revisit encoded ads in a later slice. Verify the accepted Solve ID format before adding support.
+- Revisit encoded ads after the first automated run. Verify the accepted Solve ID format before adding support, then test whether successful solves change `underworld` reputation.
 - Build the first analytics view from observed solve attempts.
 - Verify both adventures, including responsive and cross-browser play, and prepare the public repository and run instructions.

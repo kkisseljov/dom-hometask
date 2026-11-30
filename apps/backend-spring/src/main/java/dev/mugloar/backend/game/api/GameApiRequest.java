@@ -12,7 +12,10 @@ record GameApiRequest(
     enum Operation {
         START("POST"),
         MESSAGES("GET"),
-        SOLVE("POST");
+        SOLVE("POST"),
+        SHOP("GET"),
+        BUY("POST"),
+        INVESTIGATE_REPUTATION("POST");
 
         private final String method;
 

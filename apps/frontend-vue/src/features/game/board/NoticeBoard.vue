@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import type { BoardSnapshot } from '../gameApi';
 import BoardMessageCard from './BoardMessageCard.vue';
 
-const props = defineProps<{ snapshot: BoardSnapshot | null; canSolve: boolean }>();
+const props = defineProps<{ snapshot: BoardSnapshot | null; canSolve: boolean; busy: boolean }>();
 const emit = defineEmits<{ solve: [ adId: string ] }>();
 
 const sortOptions = [
@@ -64,7 +64,7 @@ function selectAd(adId: string) {
 
     <ul v-else-if="showCards">
         <li v-for="message in messages" :key="message.adId">
-            <BoardMessageCard :message="message" :can-solve="canSolve" @solve="selectAd" />
+            <BoardMessageCard :message="message" :can-solve="canSolve" :busy="busy" @solve="selectAd" />
         </li>
     </ul>
 
@@ -105,7 +105,7 @@ function selectAd(adId: string) {
                 </span>
             </td>
             <td v-if="canSolve" class="compact">
-                <button type="button" @click="selectAd(message.adId)">
+                <button type="button" :disabled="busy" @click="selectAd(message.adId)">
                     Solve
                 </button>
             </td>

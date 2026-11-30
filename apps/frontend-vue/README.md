@@ -1,4 +1,4 @@
-# Stage 1 Vue application
+# Vue game client
 
 Use Node.js 24 and npm. For interactive use, start PostgreSQL and Spring using the [Spring setup](../backend-spring/README.md). Vite serves the Vue routes and proxies same-origin `/api/v1` requests to Spring at `http://127.0.0.1:8080`.
 
@@ -13,6 +13,11 @@ npm.cmd run dev
 Open http://localhost:5173 and select **Start new game**. The app navigates to `/games/:sessionId` and reads the saved stats from Spring. Open that URL in a fresh tab or reload it to restore the same game.
 
 Select **Load board** to fetch the notice board, then select **Solve** on an ad. The result updates the saved stats and clears the selection. Saved attempts appear in **Solve history** and remain available after a reload. Select **Load board** again to continue.
+
+Use **Open shop** to reach `/games/:sessionId/shop`. Select **Load shop** to fetch current offers and **Buy**
+to submit an offer from that snapshot. A dispatched purchase requires fresh offers and a fresh board.
+The shared header restores saved stats, reputation, and purchases on either route. Select
+**Investigate reputation** to capture a new measurement.
 
 ## Automated checks
 

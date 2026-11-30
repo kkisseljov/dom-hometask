@@ -15,9 +15,9 @@ public interface GameSessionRepository extends JpaRepository<GameSession, UUID> 
     @Query("select session from GameSession session where session.id = :sessionId")
     Optional<GameSession> findForUpdate(@Param("sessionId") UUID sessionId);
 
-    // Reject a second solve immediately while the first waits for a board fetch or commits its outcome.
+    // Reject a concurrent Buy or Solve before waiting for the session row.
     @Query(value = """
             select pg_try_advisory_xact_lock(hashtextextended(cast(:sessionId as text), 0))
             """, nativeQuery = true)
-    boolean tryLockForSolve(@Param("sessionId") UUID sessionId);
+    boolean tryLockForAction(@Param("sessionId") UUID sessionId);
 }

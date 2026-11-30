@@ -17,6 +17,8 @@
 | D7 | Use Java 25 LTS for the Spring application. The local IDE uses OpenJDK 25.0.1. | Agreed | Runtime selection |
 | D8 | Use Spring Data JPA for gameplay entity persistence and ordinary reads. Use SQL for analytical aggregations and calculations. | Agreed | Backend persistence review |
 | D9 | Build the new applications in `apps/backend-spring` and `apps/frontend-vue`. | Agreed | Application layout review |
+| D10 | Order shop, board, and solve observations within a session by archive exchange order. Provide separate reads for solve and purchase history. | Agreed | Shop history review |
+| D11 | Buy, Solve, and reputation investigation share a session action lock. Use `SOLVE_IN_PROGRESS` for a blocked Solve and `ACTION_IN_PROGRESS` for a blocked Buy or investigation. | Agreed | Shop and reputation concurrency review |
 
 ## Stage 1 — Manual game with saved history
 
@@ -68,8 +70,9 @@ Use PostgreSQL for game state and analytics. Start with sessions, notice board s
 | `board_snapshot` | One successful notice board fetch within a session, including an empty board. Stores the fetch time, last known turn at capture, and archive exchange ID. |
 | `board_ad` | One ad within a board snapshot. Keyed by snapshot and external ad ID. Stores message, numeric reward, expiration in turns, difficulty label, and any extra JSON fields. |
 | `solve_attempt` | One dispatched solve, linked to the selected board ad. Stores the exchange ID and order, before and after game stats, request outcome, and nullable game success. |
+| `shop_item` | One catalog entry per upstream item ID. Stores the item name and a local description of its observed effect. Items first discovered during gameplay start with `New item`. |
 | `shop_snapshot` | One successful shop fetch within a session. Stores the fetch time, last known turn at capture, and archive exchange ID. |
-| `shop_offer` | One item within a shop snapshot. Keyed by snapshot and external item ID. Stores name and price as offered. |
+| `shop_offer` | One item within a shop snapshot, linked to the catalog by item ID. Keyed by snapshot and external item ID. Stores name and price as offered. |
 | `purchase_attempt` | One dispatched purchase, linked to the selected shop offer. Stores the exchange ID and order, purchase result, and before and after gold, lives, level, and turn when observed. |
 
 Snapshots belong to one session. A solve or purchase must reference an offer from that same session. A later snapshot may contain the same external ad or item ID with different observed values. Keep the old observations so historical attempts retain their original terms. Repeated purchases of the same item are separate attempts. Request failures can leave the result and after values unknown. A game-level failure with a valid response retains the returned stats.
@@ -80,7 +83,43 @@ For analyses of later solves, compare the order of attempts within the same sess
 
 Stage 1 uses application-assigned UUIDs for local records so their identifiers can be reused during archive import. A board ad has a local primary key and a unique pair of snapshot ID and upstream ad ID. A solve derives its session through the selected ad and snapshot. An unknown game outcome leaves success nullable independently of the request error code and HTTP status.
 
-The start exchange ID is optional. Board snapshots and solve attempts require a stable exchange ID, unique within each table. A solve stores the archive exchange order. The archive slice still needs to settle how to allocate that order across operations in a session. The upstream game ID is stored as optional text. Confirm its uniqueness scope before relying on it as an independent lookup key.
+The start exchange ID is optional. Board snapshots and solve attempts require a stable exchange ID, unique within each table. A solve stores the archive exchange order. The upstream game ID is stored as optional text.
+
+#### Proposed purchase history for analytics
+
+- Store one `purchase_attempt` per dispatched Buy with the local session ID, selected shop offer, upstream item ID, exchange ID and order, observed HTTP status or error, nullable `shopping_success`, and before and after gold, lives, level, and turn where observed. Keep repeated purchases as separate attempts. The session and item must match the selected offer. Keep the price on that offer so a later change leaves the historical price intact.
+- Store the archive exchange order and last known dragon level on new `board_snapshot` rows. Store exchange order on shop snapshots as well. Solve attempts already have an exchange order and before-level. Leave these new fields unknown for older rows unless they can be recovered from evidence.
+- To find purchases before a board capture or before a Solve, use the local session ID and compare purchase exchange order with the target exchange order. Report observed successful purchases, purchase counts, or the time since a purchase. Treat an unknown result as unknown. Keep the original SQL row grain by using existence checks or aggregating purchase data per board or solve before joining.
+- Start with an index on `purchase_attempt (session_id, exchange_order)`. Keep live inventory, repeat purchase restrictions, and permanent effects open until observed. A successful consumable purchase records an event and a state change. Add derived inventory only when item lifetime rules are known.
+
+#### Purchase history endpoint proposal
+
+Expose `GET /api/v1/games/{sessionId}/shop/history` as a read from PostgreSQL. Return dispatched purchase attempts in exchange order for current and past sessions. Each entry identifies the offer, item and historical price, nullable purchase result, before and after stats where available, and a request error when recorded. Return an empty list for a known session with no purchases and the existing session lookup errors for malformed or unknown session IDs. The Stage 1 solve history route continues to return solve attempts. Analytical queries can join both histories to board observations using local session ID and exchange order.
+
+### Stage 2 shop behavior
+
+- Seed the 11 observed item IDs in a separate Liquibase changeset. Insert missing IDs and preserve existing catalog rows. Give `hpot` the description `Observed effect: +1 life.` Seed `cs`, `gas`, `wax`, `tricks`, `wingpot`, `ch`, `rf`, `iron`, `mtrix`, and `wingpotmax` with `Effect unknown`.
+- On a shop read, register only missing upstream IDs and initialize their description to `New item`. Keep description rules in catalog data. Refine descriptions in later changesets by item ID. Find an item's first recorded offer through `shop_offer` and `shop_snapshot`, and find the upstream body through the snapshot's exchange ID.
+- Include the catalog description in the existing shop response. Use the snapshot offer for the displayed name, price, and session availability. Verify seed data, registration of an unknown ID, and preservation of an edited description on disposable PostgreSQL with mocked upstream responses.
+- A Buy identifies the item and the shop snapshot that supplied the offer. Require a fresh shop snapshot before the next purchase. Validate session and offer identity locally and serialize purchases and solves within a session.
+- Once a Buy is dispatched, invalidate the current notice board and shop snapshot, including on a rejected purchase or an unknown outcome. Keep both snapshots when the request is rejected before dispatch. The player fetches the next board explicitly.
+- A dispatched Solve invalidates the notice board and preserves the current shop snapshot. A later Buy can reference that offer while the session remains eligible. The upstream response determines the purchase outcome.
+- Apply the returned gold, lives, level, and turn on a valid purchase response, including `shoppingSuccess: false`. Preserve the last known score and high score. Let the upstream API determine affordability, repeat purchase restrictions, and eligibility. During the experimental slice, zero lives alone does not block Buy for an active local session. The existing Solve guard at zero lives still applies.
+- Keep the item price visible and leave Buy available for valid offers even if the displayed gold is below the price. Revisit hints and eligibility UX after manual observations show which rules and signals are useful to players.
+- Return HTTP 200 and the updated saved stats for a valid Buy result, including when `shoppingSuccess` is false. Include the recorded purchase attempt ID in the result or error so Vue can refresh purchase history. Map upstream shop and purchase 404s to `UPSTREAM_ERROR` and retain the observed status without interrupting the session.
+- Use the Shop exchange ID as the shop snapshot ID and record that reference in archived Buy requests. Verify on disposable PostgreSQL that a Buy in progress prevents a concurrent Solve from dispatching and that a dispatched Buy invalidates the previous board.
+
+### Stage 2 reputation observations
+
+- Use an explicit player action to investigate reputation. Save every successful measurement as its own row, including repeated values. Store the local session ID, archive exchange UUID as the observation ID, exchange order, observed timestamp, and exact decimal `people`, `state`, and `underworld` values. The session ID and exchange order allow PostgreSQL to relate measurements to Solve and Buy. Defer adding exchange order to the Solve and Buy HTTP histories until a consumer needs it.
+- Record the latest known game turn at dispatch as context. The investigation response does not report a turn. Leave the saved game turn unchanged until an upstream response supplies a new value. Use exchange order within the session to relate each observation to board snapshots and solve attempts.
+- Read saved reputation history on page entry or reload without requesting a new upstream measurement. Vue computes the delta from the two most recent successful measurements when both exist. A session with no measurement has unknown reputation.
+
+### Proposed Stage 2 game layout
+
+- Keep a shared game layout for `/games/:sessionId` and the proposed shop route `/games/:sessionId/shop`. The board and solve history occupy the game route. The shop occupies the other route and provides a link back to the same game. Keep stats visible in both views.
+- Place `GameStats` and reputation side by side in the shared header on wide screens and stack them when space is limited. Show the latest observed reputation and use `DomStatDelta` for changes when a previous measurement exists.
+- Put a purchase history strip below the header with the total recorded gold spent on successful purchases and a shop link on the right. Calculate observed spend from before and after gold where both are known. Keep unknown outcomes distinguishable. Decide the exact compact presentation during Vue review.
 
 #### Exchange archive
 
@@ -99,6 +138,18 @@ Capture the request before dispatch and append the matching response or transpor
 ### Observations to retain
 
 #### Manual upstream observations
+
+- In the November 30 manual run `e97a3058-aace-4290-a00b-0bd5380c7650`, Solve first crossed the assignment target at exchange 70 with 1,077 points, turn 37, and three lives. The last Solve reported 1,981 points and zero lives at turn 82. This run demonstrates the manual score target in R1.
+- The turn changes reported by Solve and Buy account for one turn per HTTP 200 investigation and one turn per Solve or Buy in this run, including the rejected potion purchase at exchange 4. Investigation did not return a turn. For example, Solve at exchange 6 reported turn 3, investigations at exchanges 8 and 10 returned 200, and the next Solve at exchange 12 reported turn 6. Keep `lastKnownTurn` as the saved pre-dispatch turn. Review board freshness after investigation before changing application behavior.
+- In manual run `25f273a7-744e-4527-82ac-cb7f3ef03eb0`, the board held the same ten ad IDs before and after one successful investigation, and every `expiresIn` fell from 7 to 6 (exchanges 2–4). Five more investigations brought all ten ads to `expiresIn: 1` on the next board (exchange 10). After another investigation, Spring dispatched Solve for `KJ5m2LqO` from that saved board and upstream returned HTTP 400 with a generic Bad Request body (exchanges 11–12). The next board contained ten different IDs (exchange 13). Review current-board invalidation after investigation against this evidence.
+- The run recorded 20 successful purchases across eight of the 11 catalog items. `hpot` added one life. `cs`, `gas`, `wax`, `tricks`, and `wingpot` each raised the reported level by one on purchase. `ch` and `iron` each raised it by two. These observations establish the reported stat changes in this run.
+- In the same run, all 15 successful reputation observations from exchange 54 onward returned `people: 5.499999999999998`, `state: -6`, and `underworld: 0`. The board at exchange 53 still mixed rescue, escort, defense, and encoded ads. At exchange 69, nine of ten ads were defense missions. At exchanges 118, 151, and 161 all ten were defense missions. All ten at exchange 151 were labeled `Suicide mission`. Treat reputation bounds and reputation-driven mission selection as hypotheses. For automated play, compare board composition across independent runs at similar turns and dragon levels.
+- Immediately after Solve reported zero lives at exchange 162, Messages, Investigate Reputation, and Shop returned HTTP 410 with `{"status":"Game Over"}` at exchanges 163 through 165. The run did not attempt a Buy at zero lives or repeat the reads after an idle interval.
+- In a separate test, the developer called the upstream Buy endpoint directly at zero lives and observed HTTP 410 with `{"status":"Game Over"}`. This request bypassed Spring and has no local NDJSON entry.
+- In manual run `afd24ad7-fd2c-4bf6-87e1-2dccfce8ea6f`, Start reported three lives, Messages returned 200, and Shop still returned 200 about nine minutes after the preceding Shop request (exchange 4). After a further 52 minutes 45 seconds without an archived upstream request, Buy for `wax`, Shop, Investigate Reputation, and Messages all returned HTTP 404 with an HTML Not Found body (exchanges 5–8). No Solve was dispatched in this run. The responses show that the upstream game became unavailable during the experiment. The expiry threshold and which requests affect it remain unknown.
+
+- A manual Shop request returned a bare array of 11 offers with string IDs and names and numeric costs. The healing potion (`hpot`) cost 50. Five offers cost 100 and five cost 300.
+- Manual Buy responses used boolean `shoppingSuccess`, despite the assignment API reference describing it as a string. The rejected purchase returned gold 0, lives 3, level 0, and turn 2. The developer observed one extra life after buying `hpot`. The response showed gold 58, lives 4, level 0, and turn 5. Neither response included score or high score. The reference says a rejected purchase can advance the turn. Board changes across a purchase remain to be checked.
 
 - In the November 28 captures beginning `3401` and `aeca`, consecutive successful Messages responses retained unspent ads by `adId`. Removed ads had either been submitted to Solve or had one turn remaining in the preceding snapshot. In `aeca`, the board remained unchanged after a rejected Solve with HTTP 400. These are observations from two games.
 - Across 21 adjacent board comparisons in `aeca76fc`, 20 removed ads had a Solve response with HTTP 200 and the other 15 had `expiresIn: 1` on the preceding board. The difficulty label stayed the same for every retained ad in this capture.
@@ -120,16 +171,19 @@ Retain the observed zero-lives result separately from the lifecycle transition u
 
 ## Proposed analytics views
 
+- Consider a difficulty label catalog when analytics needs descriptions or a display order. Preserve the raw upstream `probability` on every ad snapshot and derive empirical success rates from observed solves.
 - Compare success rates by difficulty label and task type with counts and uncertainty intervals. Allow filtering by dragon level and play mode.
 - Compare advertised rewards across task types. Chart reputation changes by task type when before and after measurements are available.
 - Inspect immediate changes after each purchase and compare later solve outcomes by purchased item, difficulty label, and dragon level. Record whether a purchase changes the labels on the notice board. Treat comparisons from observed play as associations because purchases depend on game progress and available gold.
+- Check whether upgrades change solve success rates or the types of ads offered. Capture the purchased item, board snapshots before and after, turn, dragon level, and the latest available reputation observation. Compare a purchase with ordinary turn progression to distinguish item effects from regular board replacement.
+- Check whether encoded ads appear more often at particular reputation levels, especially `underworld`. Compare sessions at similar turns and dragon levels when enough observations are available. The trigger for encoded ads remains unknown.
 - Explore associations between numeric variables with scatter plots and offer grouping or filtering for categorical variables. Compare within relevant groups when selection strategy or dragon level may affect the result.
 
 ## Workflows and acceptance
 
 ### Manual play
 
-- Starting a game shows its initial stats and loads the notice board.
+- Starting a game shows its initial stats. The player loads the notice board explicitly.
 - Solving an ad or buying an item shows the outcome and applies the returned stats. Fetch the notice board again to continue playing. Fetch the shop again to make another purchase.
 - When lives reach zero, the page shows the final score and allows the player to start a new game.
 - A failed request shows an error and records the HTTP status and response body when available.
@@ -253,7 +307,7 @@ Return a JSON body with a stable `code` and a human-readable `message`. Add `att
 | `400` | `INVALID_REQUEST` | Reject malformed requests, including malformed session or snapshot UUIDs and a missing snapshot ID. |
 | `404` | `SESSION_NOT_FOUND` | The local session UUID is valid but unknown. |
 | `409` | `STALE_SELECTION` | The snapshot is outdated or the ad is absent from it. Vue can refresh the board. |
-| `409` | `SOLVE_IN_PROGRESS` | A solve is already in flight for this session. |
+| `409` | `SOLVE_IN_PROGRESS` | The session action lock prevents this solve from dispatching. |
 | `409` | `SESSION_CLOSED` | The session is closed or a solve was requested with zero lives. Session and history reads remain available. |
 | `409` | `UPSTREAM_NOT_FOUND` | The upstream solve failed with `HTTP_STATUS` and status 404. Record the attempt as unknown and close the local session as interrupted. Vue reloads the saved state and offers a new game. |
 | `502` | `UPSTREAM_ERROR` | The upstream call failed or returned an unusable response. Keep the last saved stats. Vue shows the error and leaves retries to an explicit user action. |
@@ -266,10 +320,89 @@ Return a JSON body with a stable `code` and a human-readable `message`. Add `att
 }
 ```
 
+## Stage 2 HTTP contract for review
+
+The shop and reputation contracts are agreed for `S2-01` and `S2-02`, respectively.
+
+Use the existing `/api/v1/games/{sessionId}` base path and Stage 1 session ID and error conventions. Item IDs are opaque strings.
+
+Vue encodes the Buy item ID as a single path segment. Mocked Vue tests verify the outgoing encoding for an ID containing a slash. Whether the running Spring connector accepts and binds `%2F` as part of a single item ID is deferred. Verify the full request with a mocked upstream before relying on slash-bearing IDs. The existing Buy route and payload stay in effect.
+
+| Method and suffix | Response | Effect |
+| --- | --- | --- |
+| `GET /shop` | `200` with `shopSnapshotId` and `items` | Fetch upstream offers and save the current shop snapshot. Each item has `id`, `name`, `cost`, and the local catalog `description`. Send `Cache-Control: no-store`. |
+| `HEAD /shop` | `405` with `Allow: GET` | Return without fetching upstream offers or saving a shop snapshot. |
+| `POST /shop/buy/{itemId}` | `200` with `attemptId`, `shoppingSuccess`, and the Stage 1 saved session fields | Accept a JSON body with `shopSnapshotId`. Save the purchase result and update the session. A valid upstream rejection still returns HTTP 200. |
+| `GET /shop/history` | `200` with `sessionId` and `attempts` | Read saved purchases in exchange order. Return an empty array for a known session with no purchases. |
+| `POST /investigate/reputation` | `200` with the created observation | Capture one upstream observation after an explicit action. The request has no body. |
+| `GET /reputation/history` | `200` with an array of observations | Read all successful observations in ascending dispatch order from PostgreSQL without an upstream call. Return `[]` for a known session with no observations. |
+
+### Shop examples
+
+```json
+{
+  "shopSnapshotId": "00000000-0000-4000-8000-000000000010",
+  "items": [
+    { "id": "hpot", "name": "Healing potion", "cost": 50, "description": "Observed effect: +1 life." }
+  ]
+}
+```
+
+Buy request:
+
+```json
+{ "shopSnapshotId": "00000000-0000-4000-8000-000000000010" }
+```
+
+Buy response:
+
+```json
+{
+  "attemptId": "00000000-0000-4000-8000-000000000011",
+  "sessionId": "00000000-0000-4000-8000-000000000001",
+  "shoppingSuccess": true,
+  "status": "ACTIVE",
+  "closeReason": null,
+  "gold": 58,
+  "lives": 4,
+  "level": 0,
+  "score": 108,
+  "highScore": 0,
+  "turn": 5
+}
+```
+
+A purchase history entry contains `attemptId`, `shopSnapshotId`, `itemId`, `itemName`, `cost`, `shoppingSuccess`, `errorCode`, `before`, and `after`. Stats in `before` and `after` contain gold, lives, level, and turn. When the outcome is unknown, `shoppingSuccess` and `after` are null. The price and name come from the selected offer.
+
+A missing or malformed shop snapshot ID returns `400 INVALID_REQUEST`. An outdated snapshot or an item absent from it returns `409 STALE_SELECTION` before dispatch. If another gameplay mutation holds the session's action lock, reject Buy before dispatch with `409 ACTION_IN_PROGRESS`. Keep the existing `409 SOLVE_IN_PROGRESS` code for a Solve rejected by that lock, including when Buy holds it. A failed upstream call returns `502 UPSTREAM_ERROR` with `attemptId` when a Buy attempt was recorded. Only sent Buy requests appear in purchase history.
+
+### Reputation contract
+
+POST returns the observation below directly. Each GET array entry has the same shape. `lastKnownTurn` is the saved turn immediately before dispatch and is null when unknown.
+
+```json
+{
+  "observationId": "00000000-0000-4000-8000-000000000012",
+  "exchangeOrder": 6,
+  "observedAt": "2026-11-29T12:00:00Z",
+  "lastKnownTurn": 5,
+  "people": 0.2,
+  "state": 0,
+  "underworld": 0
+}
+```
+
+Investigations may dispatch at zero lives and after local closure when the session has an upstream game ID. A known session without an upstream game ID returns `409 SESSION_CLOSED`. Reject a competing investigation before dispatch with `409 ACTION_IN_PROGRESS` when Buy, Solve, or another investigation holds the shared action lock.
+
+Preserve saved stats, session status, and both current snapshots on success and failure. Failed upstream investigations return `502 UPSTREAM_ERROR` and leave saved observations available. Local session and history reads remain available regardless of playability. Use S2-04 to check whether investigation advances the upstream turn or changes offer availability.
+
 ## Open questions
 
 | Question | Blocks | Decision or next evidence |
 | --- | --- | --- |
+| Do some shop items change Solve success rates for a limited number of turns after purchase? | Automated purchase strategy | Compare Solve outcomes at different turn offsets after observed successful purchases of the same item with comparable attempts without that purchase. Account for advertised difficulty, mission type, dragon level, and reputation. Use the turn difference to test the duration and exchange order to establish which purchase came first. |
+| Does score affect which missions appear, possibly through a hidden mission tier? | Automated mission selection strategy | Compare board composition, advertised difficulty, and rewards across independent runs with different scores at similar turns, dragon levels, and observed reputation. Check whether any changes recur around the same score ranges. |
+| Does successfully solving an encoded ad increase `underworld` reputation? | Later mission selection experiments | After the first automated run, verify which decoded ad ID the upstream Solve endpoint accepts. Then compare reputation observations immediately before and after a successful Solve, with no intervening Buy or other Solve, and repeat with comparable unencoded ads. Account for the turn spent on each investigation. |
 | How do ad hints, expiration, and shop items affect the chance of reaching 1,000 points? | Automated strategy and acceptance verification | Play manually and inspect the responses. |
 | How do the board, shop, and reputation operations behave at zero lives and after idle time? | Automatic completion transition and final Vue action rules | Compare archived manual QA results after the shop listing and reputation investigation are available. |
 | What visual treatment works for the game page and navigation? | Vue visual design | Review representative page states before choosing a design. |

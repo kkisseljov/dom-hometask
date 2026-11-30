@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { BoardMessage } from '../gameApi';
 
-defineProps<{ message: BoardMessage; canSolve: boolean }>();
+defineProps<{ message: BoardMessage; canSolve: boolean; busy: boolean }>();
 const emit = defineEmits<{ solve: [ adId: string ] }>();
 </script>
 
@@ -23,7 +23,7 @@ const emit = defineEmits<{ solve: [ adId: string ] }>();
             </div>
         </dl>
 
-        <button v-if="canSolve" type="button" @click="emit('solve', message.adId)">
+        <button v-if="canSolve" type="button" :disabled="busy" @click="emit('solve', message.adId)">
             Solve
         </button>
     </article>

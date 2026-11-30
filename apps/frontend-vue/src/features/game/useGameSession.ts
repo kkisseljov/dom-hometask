@@ -8,31 +8,44 @@ import {
     type GameSession,
     type SolveResult,
 } from './gameApi';
+import { buyItem, fetchShop, type ShopSnapshot } from './shop/shopApi';
+import { investigateReputation, type ReputationObservation } from './reputation/reputationApi';
+
+const preDispatchBuyCodes = new Set([
+                                        'ACTION_IN_PROGRESS',
+                                        'INVALID_REQUEST',
+                                        'SESSION_NOT_FOUND',
+                                        'SESSION_CLOSED',
+                                        'STALE_SELECTION',
+                                        'UPSTREAM_ERROR',
+                                    ]);
 
 function errorMessage(failure: unknown, fallback: string) {
     return failure instanceof Error ? failure.message : fallback;
 }
 
-/**
- * Owns the saved session, board snapshot, and solve feedback for the current game route.
- * Changing the route ID resets this state and reads the new saved session. Leaving the page
- * invalidates outstanding work.
- *
- * A shared pending guard makes board loads and solves mutually exclusive. canLoadBoard and
- * canSolve describe session eligibility. Each command also checks that its route is current
- * and the guard is idle. A solve additionally requires saved stats and an ad on the current snapshot.
- */
-export function useGameSession(sessionId: () => string, onAttemptRecorded: () => void) {
+// The game layout owns this state across both child routes.
+export function useGameSession(
+    sessionId: () => string,
+    onSolveRecorded: () => void,
+    onPurchaseRecorded: () => void,
+) {
     const session = ref<GameSession | null>(null);
     const previousStats = ref<GameSession | null>(null);
     const loading = ref(false);
     const error = ref('');
     const board = ref<BoardSnapshot | null>(null);
     const result = ref<SolveResult | null>(null);
-    const pending = ref<'board' | 'solve' | null>(null);
+    const pending = ref<'board' | 'solve' | 'shop' | 'buy' | 'investigate' | null>(null);
+    const shop = ref<ShopSnapshot | null>(null);
+    const shopError = ref('');
+    const purchaseFeedback = ref('');
+    const investigations = ref<ReputationObservation[]>([]);
+    const investigationError = ref('');
+
     const closedBySpring = ref(false);
-    const canLoadBoard = computed(() => session.value?.status === 'ACTIVE' && !closedBySpring.value);
-    const canSolve = computed(() => canLoadBoard.value && (session.value?.lives ?? 0) > 0);
+    const canPlay = computed(() => session.value?.status === 'ACTIVE' && !closedBySpring.value);
+    const canSolve = computed(() => canPlay.value && (session.value?.lives ?? 0) > 0);
     let routeSignal: AbortSignal;
 
     // Reset synchronously so a command cannot pair a new route ID with the old route's state.
@@ -45,6 +58,11 @@ export function useGameSession(sessionId: () => string, onAttemptRecorded: () =>
 
         session.value = null;
         previousStats.value = null;
+        shop.value = null;
+        shopError.value = '';
+        purchaseFeedback.value = '';
+        investigations.value = [];
+        investigationError.value = '';
         board.value = null;
         result.value = null;
         pending.value = null;
@@ -75,7 +93,7 @@ export function useGameSession(sessionId: () => string, onAttemptRecorded: () =>
      */
     async function loadBoard() {
         const signal = routeSignal;
-        if (signal.aborted || !canLoadBoard.value || pending.value) {
+        if (signal.aborted || !canPlay.value || pending.value) {
             return;
         }
 
@@ -133,13 +151,13 @@ export function useGameSession(sessionId: () => string, onAttemptRecorded: () =>
                 result.value = solved;
                 session.value = solved;
                 if (solved.attemptId) {
-                    onAttemptRecorded();
+                    onSolveRecorded();
                 }
             }
         } catch (failure) {
             if (!signal.aborted) {
                 if (failure instanceof GameApiError && failure.attemptId) {
-                    onAttemptRecorded();
+                    onSolveRecorded();
                 }
                 await recoverSolve(id, signal, failure);
             }
@@ -171,17 +189,137 @@ export function useGameSession(sessionId: () => string, onAttemptRecorded: () =>
         }
         const sessionClosed = failure.code === 'SESSION_CLOSED';
         if (sessionClosed || failure.code === 'UPSTREAM_NOT_FOUND') {
-            closedBySpring.value = true;
-            try {
-                const saved = await readGameSession(id, signal);
-                if (!signal.aborted) {
-                    session.value = saved;
-                    closedBySpring.value = !sessionClosed;
-                }
-            } catch (refreshFailure) {
-                if (!signal.aborted) {
-                    error.value += ' ' + errorMessage(refreshFailure, 'Could not refresh the saved game.');
-                }
+            await reconcileSession(id, signal, sessionClosed, error);
+        }
+    }
+
+    async function reconcileSession(
+        id: string,
+        signal: AbortSignal,
+        restoreEligibility: boolean,
+        feedback: typeof error,
+    ) {
+        closedBySpring.value = true;
+        try {
+            const saved = await readGameSession(id, signal);
+            if (!signal.aborted) {
+                session.value = saved;
+                previousStats.value = null;
+                closedBySpring.value = !restoreEligibility;
+            }
+        } catch (failure) {
+            if (!signal.aborted) {
+                feedback.value += ' ' + errorMessage(failure, 'Could not refresh the saved game.');
+            }
+        }
+    }
+
+    async function loadShop() {
+        const signal = routeSignal;
+        if (signal.aborted || !canPlay.value || pending.value) {
+            return;
+        }
+
+        pending.value = 'shop';
+        shop.value = null;
+        shopError.value = '';
+        try {
+            const snapshot = await fetchShop(sessionId(), signal);
+            if (!signal.aborted) {
+                shop.value = snapshot;
+            }
+        } catch (failure) {
+            if (!signal.aborted) {
+                shopError.value = errorMessage(failure, 'Could not load shop offers.');
+            }
+        } finally {
+            if (!signal.aborted) {
+                pending.value = null;
+            }
+        }
+    }
+
+    async function buy(itemId: string) {
+        const signal = routeSignal;
+        const snapshot = shop.value;
+        const before = session.value;
+        const itemIsOnOffer = snapshot?.items.some((item) => item.id === itemId);
+        if (signal.aborted || !before || !canPlay.value || pending.value || !snapshot || !itemIsOnOffer) {
+            return;
+        }
+
+        const id = sessionId();
+        pending.value = 'buy';
+        purchaseFeedback.value = '';
+        shopError.value = '';
+        try {
+            const bought = await buyItem(
+                id,
+                itemId,
+                snapshot.shopSnapshotId,
+                signal,
+            );
+            if (!signal.aborted) {
+                invalidatePurchaseSelections();
+                previousStats.value = before;
+                session.value = bought;
+                purchaseFeedback.value = bought.shoppingSuccess ? 'Purchase succeeded.' : 'Purchase rejected.';
+                onPurchaseRecorded();
+            }
+        } catch (failure) {
+            if (!signal.aborted) {
+                await recoverBuy(id, signal, failure);
+            }
+        } finally {
+            if (!signal.aborted) {
+                pending.value = null;
+            }
+        }
+    }
+
+    function invalidatePurchaseSelections() {
+        board.value = null;
+        shop.value = null;
+    }
+
+    async function recoverBuy(id: string, signal: AbortSignal, failure: unknown) {
+        const apiError = failure instanceof GameApiError ? failure : null;
+        const preDispatch = apiError && !apiError.attemptId && preDispatchBuyCodes.has(apiError.code);
+        shopError.value = errorMessage(failure, 'Could not confirm the purchase.');
+        if (!preDispatch) {
+            invalidatePurchaseSelections();
+            purchaseFeedback.value = 'Purchase outcome unknown.';
+            if (apiError?.attemptId) {
+                onPurchaseRecorded();
+            }
+        } else if (apiError.code === 'STALE_SELECTION') {
+            shop.value = null;
+            shopError.value += ' Load the shop again before buying.';
+        } else if (apiError.code === 'SESSION_CLOSED') {
+            await reconcileSession(id, signal, true, shopError);
+        }
+    }
+
+    async function investigate() {
+        const signal = routeSignal;
+        if (signal.aborted || !session.value || pending.value) {
+            return;
+        }
+
+        pending.value = 'investigate';
+        investigationError.value = '';
+        try {
+            const observation = await investigateReputation(sessionId(), signal);
+            if (!signal.aborted) {
+                investigations.value.push(observation);
+            }
+        } catch (failure) {
+            if (!signal.aborted) {
+                investigationError.value = errorMessage(failure, 'Could not investigate reputation.');
+            }
+        } finally {
+            if (!signal.aborted) {
+                pending.value = null;
             }
         }
     }
@@ -194,9 +332,17 @@ export function useGameSession(sessionId: () => string, onAttemptRecorded: () =>
         board,
         result,
         pending,
-        canLoadBoard,
+        canPlay,
         canSolve,
         loadBoard,
         solve,
+        shop,
+        shopError,
+        purchaseFeedback,
+        loadShop,
+        buy,
+        investigations,
+        investigationError,
+        investigate,
     };
 }

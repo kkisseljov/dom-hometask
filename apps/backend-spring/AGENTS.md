@@ -9,6 +9,11 @@ Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, 
 - Keep input-format parsing separate from HTTP error translation. For example, when a contract requires canonical UUID syntax, a package-private `UuidParser` can parse profile IDs from paths and JSON without depending on Spring or domain exceptions. The controller maps parse failures to the contracted response, and the service handles lookup for valid IDs.
 - Match Java visibility to how the controller is called. For a controller used through Spring MVC, prefer package-private route and exception handler methods when their HTTP records are package-private. For example, declare `UserProfileResponse profile(...)` without a visibility modifier. If a handler is part of a public Java API, use signature types accessible to its callers.
 
+## Workflow transactions
+
+- Document which service entry point opens the transaction, which helper acquires locks, and when the locks are released. For example, `UserProfileService.updateProfile` opens a write transaction and calls a helper whose Javadoc requires a caller transaction and specifies that the profile row stays locked through commit.
+- When a write calls an upstream API, document what happens to the archive and database if the call or commit fails. For example, an invalid upstream profile leaves no profile row. An exchange archived before a later database failure remains available for recovery. Use `noRollbackFor` only when the workflow must commit a specific failure record, and verify that record after the HTTP response.
+
 ## Liquibase changelogs
 
 - Use an XML master changelog with explicit includes. Place migration files under `features/<feature>/` relative to the master changelog. List includes in a single chronological order across features, with prerequisite migrations first. Append new includes and keep the existing order.
@@ -37,6 +42,7 @@ For example, `features/user-profile/db.changelog-user-profile-202602221930-creat
 
 ## Review checks
 
+- The Spring review session owns technical review and this file. Follow the [shared workflow](../../AGENTS.md#handoff-and-review) to brief the implementer, review the work, and issue a polishing brief. After polishing, clarify Spring guidance based on recurring findings and verify it with the next implementation session.
 - Follow one route from its controller method to its service call and response record. Check that the route is easy to find and that the response record shows the JSON fields and any explicit null handling.
 - When changing handler visibility, check that Spring still registers the routes, binds requests, and invokes exception handlers through HTTP. Check the IDE visibility inspection when available.
 - Verify binding and serialization through HTTP when moving either responsibility. For example, exercise a malformed profile ID, a valid ID for a missing profile, and a successful update. Check the contracted statuses and JSON fields. Read persisted state after the response in a separate transaction when commit behavior matters. Run the PostgreSQL suites using the [backend README](README.md#verification-on-disposable-postgresql) and report passed, failed, and skipped counts.

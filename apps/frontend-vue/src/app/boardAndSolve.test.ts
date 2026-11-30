@@ -38,12 +38,12 @@ describe('manual notice board and solves', () => {
     async function openActiveGame() {
         server.use(http.get(savedUrl, () => HttpResponse.json(startedSession)));
         const app = await openApp(savedPath);
-        await vi.waitFor(() => app.wrapper.get('button'));
+        await vi.waitFor(() => app.wrapper.get('section[aria-labelledby=notice-board-heading] button'));
         return app;
     }
 
     async function loadAds(wrapper: Awaited<ReturnType<typeof openApp>>['wrapper']) {
-        await wrapper.get('section button').trigger('click');
+        await wrapper.get('section[aria-labelledby=notice-board-heading] button').trigger('click');
         await vi.waitFor(() => wrapper.get('tbody button'));
     }
 
@@ -89,7 +89,7 @@ describe('manual notice board and solves', () => {
 
         // Repeated actions while the solve is pending produce one POST and no board GET.
         const solve = rows[0].get('button');
-        const load = wrapper.get('section button');
+        const load = wrapper.get('section[aria-labelledby=notice-board-heading] button');
         await Promise.all([ solve.trigger('click'), solve.trigger('click'), load.trigger('click') ]);
         await vi.waitFor(() => expect(requests).toHaveLength(1));
         const expectedRequest = {
@@ -107,7 +107,7 @@ describe('manual notice board and solves', () => {
         await vi.waitFor(() => expect(wrapper.get('[role="status"]').text()).toContain(solvedAd.message));
         expect(wrapper.get('dl').text()).toContain('Score' + solvedAd.score);
         expect(wrapper.get('.solve-result').classes()).toContain('solve-success');
-        const deltas = wrapper.findAll('main > dl .delta').map((delta) => delta.text());
+        const deltas = wrapper.findAll('[aria-label="Saved game stats"] .delta').map((delta) => delta.text());
         const expectedDeltas = [
             '+' + (solvedAd.gold - startedSession.gold),
             '+' + (solvedAd.score - startedSession.score),
@@ -176,7 +176,7 @@ describe('manual notice board and solves', () => {
         });
         server.use(failedBoardHandler);
         const { wrapper } = await openActiveGame();
-        const load = wrapper.get('section button');
+        const load = wrapper.get('section[aria-labelledby=notice-board-heading] button');
 
         // The failed read leaves the board unloaded and preserves the session.
         await load.trigger('click');
@@ -214,16 +214,16 @@ describe('manual notice board and solves', () => {
         expect(stats).toContain('Status' + lostLastLife.status);
         expect(stats).toContain('Turn' + lostLastLife.turn);
         expect(wrapper.get('.solve-result').classes()).not.toContain('solve-success');
-        const deltas = wrapper.findAll('main > dl .delta').map((delta) => delta.text());
+        const deltas = wrapper.findAll('[aria-label="Saved game stats"] .delta').map((delta) => delta.text());
         const expectedDeltas = [
             '−' + (startedSession.lives - lostLastLife.lives),
             '+' + (lostLastLife.turn - startedSession.turn),
         ];
         expect(deltas).toEqual(expectedDeltas);
-        expect(wrapper.get('main a').attributes('href')).toBe('/');
+        expect(wrapper.get('main a[href="/"]').attributes('href')).toBe('/');
 
         // A new board remains readable without offering any solves.
-        await wrapper.get('section button').trigger('click');
+        await wrapper.get('section[aria-labelledby=notice-board-heading] button').trigger('click');
         await vi.waitFor(() => wrapper.get('tbody tr'));
         expect(wrapper.find('tbody button').exists()).toBe(false);
     });
@@ -265,7 +265,7 @@ describe('manual notice board and solves', () => {
         expect(wrapper.get('[role="alert"]').text()).toContain(failure.code);
         expect(wrapper.get('dl').text()).toContain('Score' + startedSession.score);
         expect(wrapper.find('[role="status"]').exists()).toBe(false);
-        expect(wrapper.find('main > dl .delta').exists()).toBe(false);
+        expect(wrapper.find('[aria-label="Saved game stats"] .delta').exists()).toBe(false);
         expect(wrapper.find('tbody button').exists()).toBe(false);
         expect(selectionBodies).toEqual([ { snapshotId: boardSnapshot.snapshotId } ]);
         expect(boardReads).toBe(1);
@@ -329,19 +329,19 @@ describe('manual notice board and solves', () => {
         expect(stats).toContain('Lives' + expectedStats.lives);
         expect(stats).toContain('Score' + expectedStats.score);
         expect(wrapper.find('tbody tr').exists()).toBe(false);
-        expect(wrapper.get('main a').attributes('href')).toBe('/');
+        expect(wrapper.get('main a[href="/"]').attributes('href')).toBe('/');
         expect({ recoveryReads, boardReads, solves }).toEqual({ recoveryReads: 1, boardReads: 1, solves: 1 });
 
         // Only an active session can fetch another board, and zero lives prevents solving.
         if (saved?.status === 'ACTIVE') {
-            const load = wrapper.get('section button');
+            const load = wrapper.get('section[aria-labelledby=notice-board-heading] button');
             expect(load.attributes()).not.toHaveProperty('disabled');
             await load.trigger('click');
             await vi.waitFor(() => wrapper.get('tbody tr'));
             expect(wrapper.find('tbody button').exists()).toBe(false);
             expect({ recoveryReads, boardReads, solves }).toEqual({ recoveryReads: 1, boardReads: 2, solves: 1 });
         } else {
-            expect(wrapper.find('main button').exists()).toBe(false);
+            expect(wrapper.find('section[aria-labelledby=notice-board-heading] button').exists()).toBe(false);
             if (saved === null) {
                 expect(wrapper.get('[role="alert"]').text()).toContain(sessionNotFound.message);
             }
@@ -369,15 +369,15 @@ describe('manual notice board and solves', () => {
         await vi.waitFor(() => expect(wrapper.get('dl').text()).toContain('Status' + savedSession.status));
         expect(wrapper.get('[role="alert"]').text()).toContain(upstreamNotFound.message);
         expect(wrapper.get('dl').text()).toContain('Score' + savedSession.score);
-        expect(wrapper.find('main button').exists()).toBe(false);
-        expect(wrapper.get('main a').attributes('href')).toBe('/');
+        expect(wrapper.find('section[aria-labelledby=notice-board-heading] button').exists()).toBe(false);
+        expect(wrapper.get('main a[href="/"]').attributes('href')).toBe('/');
         expect(reads).toBe(1);
 
         // Reopening an interrupted game also gates board and solve actions.
         const direct = await openApp(savedPath);
         await vi.waitFor(() => direct.wrapper.get('dl'));
-        expect(direct.wrapper.find('main button').exists()).toBe(false);
-        expect(direct.wrapper.get('main a').attributes('href')).toBe('/');
+        expect(direct.wrapper.find('section[aria-labelledby=notice-board-heading] button').exists()).toBe(false);
+        expect(direct.wrapper.get('main a[href="/"]').attributes('href')).toBe('/');
         expect(reads).toBe(2);
     });
 
@@ -465,21 +465,22 @@ describe('manual notice board and solves', () => {
             await loadAds(wrapper);
             await wrapper.get('tbody button').trigger('click');
         } else {
-            await wrapper.get('section button').trigger('click');
+            await wrapper.get('section[aria-labelledby=notice-board-heading] button').trigger('click');
         }
         await obsoleteReceived.promise;
 
         // B starts loading its own board before A settles.
         await router.push(otherPath);
         await vi.waitFor(() => expect(wrapper.get('dl').text()).toContain('Score' + otherSession.score));
-        await wrapper.get('section button').trigger('click');
+        await wrapper.get('section[aria-labelledby=notice-board-heading] button').trigger('click');
         const { reply, signal } = await obsoleteRequest.promise;
         expect(signal?.aborted).toBe(true);
         obsoleteGate.resolve();
         await reply;
         await flushPromises();
         expect(wrapper.get('[role="status"]').text()).toContain('Loading board');
-        expect(wrapper.get('section button').attributes()).toHaveProperty('disabled');
+        expect(wrapper.get('section[aria-labelledby=notice-board-heading] button').attributes()).toHaveProperty(
+            'disabled');
         expect(wrapper.find('[role="alert"]').exists()).toBe(false);
         expect(wrapper.find('tbody tr').exists()).toBe(false);
         expect(wrapper.get('dl').text()).toContain('Score' + otherSession.score);

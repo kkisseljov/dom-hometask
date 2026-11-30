@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import dev.mugloar.backend.game.api.GameApiException.FailureKind;
 import dev.mugloar.backend.game.api.GameApiRequest.Operation;
 import dev.mugloar.backend.infrastructure.http.HttpBodyReadException;
@@ -23,12 +24,19 @@ import java.util.UUID;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+/**
+ * Sends upstream gameplay requests and assigns exchange order in each session's NDJSON archive.
+ * Archives each request before dispatch, captures the raw response or transport failure, and
+ * returns parsed JSON or an exception with the archived exchange metadata when available.
+ */
 @Component
 public final class GameApiClient {
 
     private final URI baseUrl;
     private final HttpTransport transport;
     private final ObjectMapper json = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    private final ObjectReader reputationJson = json.reader()
+        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     private final GameExchangeArchive archive;
     private final Object[] sessionLocks = new Object[64];
 
@@ -81,6 +89,41 @@ public final class GameApiClient {
             upstreamUri("/" + segment(gameId) + "/solve/" + segment(adId)),
             gameId,
             snapshotId
+        );
+        return executeAndArchive(session, request);
+    }
+
+    public GameApiResult shop(GameApiSession session, String gameId) {
+        var request = new GameApiRequest(
+            Operation.SHOP,
+            upstreamUri("/" + segment(gameId) + "/shop"),
+            gameId,
+            null
+        );
+        return executeAndArchive(session, request);
+    }
+
+    public GameApiResult buy(
+        GameApiSession session,
+        String gameId,
+        UUID snapshotId,
+        String itemId
+    ) {
+        var request = new GameApiRequest(
+            Operation.BUY,
+            upstreamUri("/" + segment(gameId) + "/shop/buy/" + segment(itemId)),
+            gameId,
+            snapshotId
+        );
+        return executeAndArchive(session, request);
+    }
+
+    public GameApiResult investigateReputation(GameApiSession session, String gameId) {
+        var request = new GameApiRequest(
+            Operation.INVESTIGATE_REPUTATION,
+            upstreamUri("/" + segment(gameId) + "/investigate/reputation"),
+            gameId,
+            null
         );
         return executeAndArchive(session, request);
     }
@@ -182,11 +225,14 @@ public final class GameApiClient {
             );
         }
         try {
-            JsonNode payload = json.readTree(response.body());
+            JsonNode payload = operation == Operation.INVESTIGATE_REPUTATION
+                ? reputationJson.readTree(response.body())
+                : json.readTree(response.body());
             if (operation == Operation.MESSAGES && payload != null && payload.isObject()) {
                 payload = payload.path("messages");
             }
-            if (payload == null || (operation == Operation.MESSAGES ? !payload.isArray() : !payload.isObject())) {
+            boolean expectsArray = operation == Operation.MESSAGES || operation == Operation.SHOP;
+            if (payload == null || (expectsArray ? !payload.isArray() : !payload.isObject())) {
                 throw new GameApiException(
                     FailureKind.INVALID_RESPONSE,
                     exchange,

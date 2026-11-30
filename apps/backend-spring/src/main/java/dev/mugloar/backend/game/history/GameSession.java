@@ -53,6 +53,18 @@ public class GameSession {
     @Column(name = "current_board_id")
     private UUID currentBoardId;
 
+    @Column(name = "current_shop_id")
+    private UUID currentShopId;
+
+    public void captureShop(UUID snapshotId, Instant respondedAt) {
+        currentShopId = snapshotId;
+        lastResponseAt = respondedAt;
+    }
+
+    public void invalidateShop() {
+        currentShopId = null;
+    }
+
     public void captureBoard(UUID snapshotId, Instant respondedAt) {
         currentBoardId = snapshotId;
         lastResponseAt = respondedAt;
@@ -62,7 +74,7 @@ public class GameSession {
         currentBoardId = null;
     }
 
-    public void applySolve(GameStats observedStats, Instant respondedAt) {
+    public void applyStats(GameStats observedStats, Instant respondedAt) {
         stats = observedStats;
         lastResponseAt = respondedAt;
     }

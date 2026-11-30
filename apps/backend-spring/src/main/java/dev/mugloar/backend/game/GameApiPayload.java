@@ -7,6 +7,9 @@ import dev.mugloar.backend.game.history.BoardAd;
 import dev.mugloar.backend.game.history.BoardSnapshot;
 import dev.mugloar.backend.game.history.GameStats;
 
+import dev.mugloar.backend.game.shop.ShopOffer;
+
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -87,11 +90,62 @@ final class GameApiPayload {
     }
 
     static boolean success(JsonNode payload) {
-        JsonNode value = payload.path("success");
+        return bool(payload, "success");
+    }
+
+    static boolean bool(JsonNode payload, String field) {
+        JsonNode value = payload.path(field);
         if (!value.isBoolean()) {
-            throw new IllegalArgumentException("Expected upstream boolean field success");
+            throw new IllegalArgumentException("Expected upstream boolean field " + field);
         }
         return value.booleanValue();
+    }
+
+    static List<ShopOffer> offers(JsonNode payload, UUID sessionId, UUID snapshotId) {
+        if (!payload.isArray()) {
+            throw new IllegalArgumentException("Expected an upstream shop array");
+        }
+
+        var offers = new ArrayList<ShopOffer>();
+        var itemIds = new HashSet<String>();
+        for (JsonNode item : payload) {
+            String itemId = id(item, "id");
+            if (!itemIds.add(itemId)) {
+                throw new IllegalArgumentException("Duplicate upstream item ID");
+            }
+            offers.add(new ShopOffer(
+                    UUID.randomUUID(),
+                    snapshotId,
+                    sessionId,
+                    itemId,
+                    text(item, "name"),
+                    integer(item.path("cost"), "cost")
+            ));
+        }
+        return offers;
+    }
+
+    static GameStats purchaseStats(JsonNode payload, GameStats previous) {
+        int lives = integer(payload.path("lives"), "lives");
+        if (lives < 0) {
+            throw new IllegalArgumentException("Negative upstream lives");
+        }
+        return new GameStats(
+                lives,
+                integer(payload.path("gold"), "gold"),
+                integer(payload.path("level"), "level"),
+                previous == null ? null : previous.getScore(),
+                previous == null ? null : previous.getHighScore(),
+                integer(payload.path("turn"), "turn")
+        );
+    }
+
+    static BigDecimal decimal(JsonNode payload, String field) {
+        JsonNode value = payload.path(field);
+        if (!value.isNumber()) {
+            throw new IllegalArgumentException("Expected upstream numeric field " + field);
+        }
+        return value.decimalValue();
     }
 
     private static int reward(JsonNode value) {

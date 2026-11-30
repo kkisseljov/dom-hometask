@@ -6,7 +6,7 @@ const route = useRoute();
 </script>
 
 <template>
-    <DomLayout :wide="route.name === 'game'">
+    <DomLayout :wide="route.name === 'game' || route.name === 'shop'">
         <template #navigation>
             <RouterLink :to="{ name: 'home' }">
                 Home

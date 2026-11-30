@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.mockito.InjectMocks;
+import org.junit.jupiter.api.BeforeEach;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -45,7 +45,19 @@ class GameServiceTest {
     @Mock private BoardSnapshotRepository snapshots;
     @Mock private BoardAdRepository ads;
     @Mock private SolveAttemptRepository attempts;
-    @InjectMocks private GameService service;
+    private GameService service;
+
+    @BeforeEach
+    void createService() {
+        service = new GameService(
+                client,
+                new GameSessionService(sessions),
+                sessions,
+                snapshots,
+                ads,
+                attempts
+        );
+    }
 
     private final UUID sessionId = UUID.randomUUID();
     private final UUID boardId = UUID.randomUUID();
@@ -63,9 +75,18 @@ class GameServiceTest {
             Instant.EPOCH,
             null,
             before,
-            boardId
+            boardId,
+            null
     );
-    private final BoardSnapshot board = new BoardSnapshot(boardId, session, Instant.EPOCH, 2, UUID.randomUUID());
+    private final BoardSnapshot board = new BoardSnapshot(
+            boardId,
+            session,
+            Instant.EPOCH,
+            2,
+            UUID.randomUUID(),
+            null,
+            null
+    );
     private final BoardAd ad = new BoardAd(UUID.randomUUID(), board, "ad", "Original terms", 10, 7, null, null);
 
     @Test
@@ -235,7 +256,7 @@ class GameServiceTest {
     }
 
     private void lockSessionForSolve() {
-        when(sessions.tryLockForSolve(sessionId)).thenReturn(true);
+        when(sessions.tryLockForAction(sessionId)).thenReturn(true);
         when(sessions.findForUpdate(sessionId)).thenReturn(Optional.of(session));
     }
 

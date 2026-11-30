@@ -8,6 +8,7 @@ public final class GameServiceException extends RuntimeException {
         INVALID_REQUEST("The game request is invalid."),
         SESSION_NOT_FOUND("Game session not found."),
         STALE_SELECTION("Refresh the notice board before solving this ad."),
+        ACTION_IN_PROGRESS("A game action is already in progress."),
         SOLVE_IN_PROGRESS("A solve is already in progress."),
         SESSION_CLOSED("This game is closed."),
         UPSTREAM_NOT_FOUND("The game API could not find this game or ad. Start a new game to continue."),

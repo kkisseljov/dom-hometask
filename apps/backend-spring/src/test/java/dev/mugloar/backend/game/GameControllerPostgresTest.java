@@ -1,7 +1,11 @@
 package dev.mugloar.backend.game;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.sun.net.httpserver.HttpServer;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.ObjectReader;
 import dev.mugloar.backend.BackendApplication;
 import dev.mugloar.backend.game.api.GameApiClient;
 import dev.mugloar.backend.game.api.GameApiException;
@@ -13,11 +17,16 @@ import dev.mugloar.backend.game.history.BoardSnapshotRepository;
 import dev.mugloar.backend.game.history.GameSessionRepository;
 import dev.mugloar.backend.game.history.SolveAttempt;
 import dev.mugloar.backend.game.history.SolveAttemptRepository;
+import dev.mugloar.backend.game.shop.PurchaseAttemptRepository;
+import dev.mugloar.backend.game.reputation.ReputationObservationRepository;
+import dev.mugloar.backend.game.shop.ShopSnapshotRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -27,7 +36,15 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -38,6 +55,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -49,6 +67,7 @@ import static org.mockito.Mockito.*;
 class GameControllerPostgresTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectReader EXACT_JSON = JSON.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     private static final String TEST_URL = System.getenv("S1_TEST_JDBC_URL");
     private static final String SCHEMA = "game_http_" + UUID.randomUUID().toString().replace("-", "");
     private static final String PATH = "/api/v1/games";
@@ -166,6 +185,7 @@ class GameControllerPostgresTest {
         try {
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
             assertError(solve(id, snapshot), 409, "SOLVE_IN_PROGRESS", false);
+            assertError(investigate(id), 409, "ACTION_IN_PROGRESS", false);
             assertThat(inFlight).isNotDone();
             assertThat(attempts.findHistory(id)).isEmpty();
         } finally {
@@ -355,6 +375,524 @@ class GameControllerPostgresTest {
         verifyNoMoreInteractions(client);
     }
 
+    @Test
+    void listsShopAndPreservesCuratedDescriptionsAndHistoricalOffers() throws Exception {
+        var jdbc = context.getBean(JdbcTemplate.class);
+        // The migration populates the known catalog before any shop fetch.
+        assertThat(jdbc.queryForList("select id from shop_item where description <> 'New item'", String.class))
+                .containsExactlyInAnyOrder(
+                        "hpot",
+                        "cs",
+                        "gas",
+                        "wax",
+                        "tricks",
+                        "wingpot",
+                        "ch",
+                        "rf",
+                        "iron",
+                        "mtrix",
+                        "wingpotmax"
+                );
+        assertThat(jdbc.queryForList("select id from shop_item where description = 'Effect unknown'", String.class))
+                .containsExactlyInAnyOrder("cs", "gas", "wax", "tricks", "wingpot", "ch", "rf", "iron", "mtrix",
+                        "wingpotmax");
+        assertThat(jdbc.queryForObject("select description from shop_item where id = 'hpot'", String.class))
+                .isEqualTo("Observed effect: +1 life.");
+
+        UUID id = start();
+        var shopSnapshots = context.getBean(ShopSnapshotRepository.class);
+        long snapshotCount = shopSnapshots.count();
+
+        // HEAD and history read do not fetch or create a snapshot.
+        var head = send("HEAD", path(id) + "/shop", null);
+        assertThat(head.statusCode()).isEqualTo(405);
+        assertThat(head.headers().firstValue("Allow")).contains("GET");
+        assertThat(shopSnapshots.count()).isEqualTo(snapshotCount);
+        assertThat(sessions.findById(id).orElseThrow().getCurrentShopId()).isNull();
+        assertJson(purchaseHistory(id), 200, """
+                {"sessionId":"%s","attempts":[]}
+                """.formatted(id));
+        verify(client).start(apiSession(id));
+        verifyNoMoreInteractions(client);
+
+        // Buy at the original price, then observe a new name and price for the same catalog item.
+        UUID first = stubShop(id, 2, """
+                [{"id":"hpot","name":"Potion","cost":50},{"id":"newarmor","name":"Armor","cost":100}]
+                """);
+        var listing = send("GET", path(id) + "/shop", null);
+        assertThat(listing.headers().firstValue("Cache-Control")).contains("no-store");
+        assertJson(listing, 200, """
+                {"shopSnapshotId":"%s","items":[
+                  {"id":"hpot","name":"Potion","cost":50,"description":"Observed effect: +1 life."},
+                  {"id":"newarmor","name":"Armor","cost":100,"description":"New item"}]}
+                """.formatted(first));
+        assertThat(jdbc.queryForObject("select description from shop_item where id = 'newarmor'", String.class))
+                .isEqualTo("New item");
+        assertThat(shopSnapshots.findById(first).orElseThrow().getExchangeOrder()).isEqualTo(2);
+        when(client.buy(apiSession(id), "upstream", first, "hpot")).thenReturn(result(3, """
+                {"shoppingSuccess":true,"gold":58,"lives":4,"level":3,"turn":5}
+                """));
+        var success = buy(id, first);
+        UUID firstAttempt = fieldId(success, "attemptId");
+        assertJson(success, 200, """
+                {"attemptId":"%s","sessionId":"%s","shoppingSuccess":true,"status":"ACTIVE","closeReason":null,
+                  "gold":58,"lives":4,"level":3,"score":0,"highScore":0,"turn":5}
+                """.formatted(firstAttempt, id));
+
+        jdbc.update("update shop_item set description = ? where id = ?", "Curated potion", "hpot");
+        UUID second = stubShop(id, 4, """
+                [{"id":"hpot","name":"Repriced potion","cost":75}]
+                """);
+        assertJson(send("GET", path(id) + "/shop", null), 200, """
+                {"shopSnapshotId":"%s","items":[
+                  {"id":"hpot","name":"Repriced potion","cost":75,"description":"Curated potion"}]}
+                """.formatted(second));
+        when(client.buy(apiSession(id), "upstream", second, "hpot")).thenReturn(result(5, """
+                {"shoppingSuccess":false,"gold":57,"lives":3,"level":2,"turn":6}
+                """));
+        var rejection = buy(id, second);
+        UUID secondAttempt = fieldId(rejection, "attemptId");
+        assertJson(rejection, 200, """
+                {"attemptId":"%s","sessionId":"%s","shoppingSuccess":false,"status":"ACTIVE","closeReason":null,
+                  "gold":57,"lives":3,"level":2,"score":0,"highScore":0,"turn":6}
+                """.formatted(secondAttempt, id));
+        assertSavedState(id, "ACTIVE", null, 3, 57, 0, 0, 6);
+
+        // Insert an older dispatch after both HTTP buys and read the history of a past session.
+        UUID inserted = UUID.randomUUID();
+        jdbc.update("""
+                insert into purchase_attempt (id, offer_id, session_id, item_id, exchange_id, exchange_order,
+                    error_code)
+                select ?, id, session_id, item_id, ?, 2, 'UPSTREAM_ERROR'
+                from shop_offer where snapshot_id = ? and item_id = 'hpot'
+                """, inserted, UUID.randomUUID(), first);
+        jdbc.update("update game_session set status = 'INTERRUPTED' where id = ?", id);
+        clearInvocations(client);
+        assertJson(purchaseHistory(id), 200, """
+                {"sessionId":"%s","attempts":[
+                  {"attemptId":"%s","shopSnapshotId":"%s","itemId":"hpot","itemName":"Potion","cost":50,
+                   "shoppingSuccess":null,"errorCode":"UPSTREAM_ERROR","before":null,"after":null},
+                  {"attemptId":"%s","shopSnapshotId":"%s","itemId":"hpot","itemName":"Potion","cost":50,
+                   "shoppingSuccess":true,"errorCode":null,
+                   "before":{"gold":0,"lives":3,"level":2,"turn":0},
+                   "after":{"gold":58,"lives":4,"level":3,"turn":5}},
+                  {"attemptId":"%s","shopSnapshotId":"%s","itemId":"hpot","itemName":"Repriced potion","cost":75,
+                   "shoppingSuccess":false,"errorCode":null,
+                   "before":{"gold":58,"lives":4,"level":3,"turn":5},
+                   "after":{"gold":57,"lives":3,"level":2,"turn":6}}]}
+                """.formatted(
+                id,
+                inserted,
+                first,
+                firstAttempt,
+                first,
+                secondAttempt,
+                second
+        ));
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void rejectsCompetingSolveAndBuyWhileBuyHoldsTheActionLock() throws Exception {
+        UUID id = start();
+        UUID board = fetchBoard(id, 2, board("Selected", 12));
+        var captured = snapshots.findById(board).orElseThrow();
+        assertThat(captured.getExchangeOrder()).isEqualTo(2);
+        assertThat(captured.getCapturedLevel()).isEqualTo(2);
+        UUID shop = fetchPotion(id, 3);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var outcome = result(4, """
+                {"shoppingSuccess":true,"gold":0,"lives":4,"level":2,"turn":1}
+                """);
+        when(client.buy(apiSession(id), "upstream", shop, "hpot")).thenAnswer(call -> {
+            entered.countDown();
+            assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+            return outcome;
+        });
+
+        // Hold Buy before it can commit and verify neither competing action dispatches.
+        var inFlight = HTTP.sendAsync(buyRequest(id, shop), HttpResponse.BodyHandlers.ofString());
+        try {
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertError(solve(id, board), 409, "SOLVE_IN_PROGRESS", false);
+            assertError(buy(id, shop), 409, "ACTION_IN_PROGRESS", false);
+            assertError(investigate(id), 409, "ACTION_IN_PROGRESS", false);
+            verify(client, never()).investigateReputation(any(), any());
+            assertThat(inFlight).isNotDone();
+            verify(client, never()).solve(any(), any(), any(), any());
+        } finally {
+            release.countDown();
+        }
+
+        // Once Buy commits, the old board is stale even though the session has playable lives.
+        var response = inFlight.get(10, TimeUnit.SECONDS);
+        assertThat(response.statusCode()).isEqualTo(200);
+        UUID attempt = fieldId(response, "attemptId");
+        assertThat(purchases().findById(attempt).orElseThrow().getExchangeId())
+                .isEqualTo(outcome.exchange().exchangeId());
+        assertSavedState(id, "ACTIVE", null, 4, 0, 0, 0, 1);
+        assertCurrentSnapshots(id, null, null);
+        assertError(solve(id, board), 409, "STALE_SELECTION", false);
+        verify(client, never()).solve(any(), any(), any(), any());
+        verify(client).buy(apiSession(id), "upstream", shop, "hpot");
+    }
+
+    @Test
+    void preservesSelectionBeforeDispatchAndRecordsUnknownBuyAfterSolveAtZeroLives() throws Exception {
+        UUID id = start();
+        UUID board = fetchBoard(id, 2, board("Last life", 12));
+        UUID shop = fetchPotion(id, 3);
+        String buyPath = path(id) + "/shop/buy/";
+        var notFound = mock(GameApiException.class);
+        when(notFound.kind()).thenReturn(GameApiException.FailureKind.HTTP_STATUS);
+        when(notFound.httpStatus()).thenReturn(404);
+        when(notFound.exchange()).thenReturn(new GameApiExchangeMetadata(UUID.randomUUID(), 7));
+
+        // Invalid selections, a failed listing, and a request archive failure preserve both references.
+        assertError(send("POST", buyPath + "hpot", "{}"), 400, "INVALID_REQUEST", false);
+        assertError(send("POST", buyPath + "hpot", "{\"shopSnapshotId\":\"bad\"}"),
+                400, "INVALID_REQUEST", false);
+        assertError(buy(id, UUID.randomUUID()), 409, "STALE_SELECTION", false);
+        assertError(send("POST", buyPath + "missing", "{\"shopSnapshotId\":\"" + shop + "\"}"),
+                409, "STALE_SELECTION", false);
+        verify(client, never()).buy(any(), any(), any(), any());
+        doThrow(notFound).when(client).shop(apiSession(id), "upstream");
+        assertError(send("GET", path(id) + "/shop", null), 502, "UPSTREAM_ERROR", false);
+        var archiveFailure = mock(GameApiException.class);
+        when(archiveFailure.kind()).thenReturn(GameApiException.FailureKind.REQUEST_ARCHIVE);
+        doThrow(archiveFailure).when(client).buy(apiSession(id), "upstream", shop, "hpot");
+        assertError(buy(id, shop), 502, "UPSTREAM_ERROR", false);
+        assertCurrentSnapshots(id, board, shop);
+        assertThat(purchases().findHistory(id)).isEmpty();
+
+        // Solve leaves the shop available. Buy dispatches at zero lives and insufficient gold.
+        when(client.solve(apiSession(id), "upstream", board, AD)).thenReturn(result(5, """
+                {"success":false,"message":"Failed","lives":0,"gold":3,"score":4,"highScore":5,"turn":1}
+                """));
+        assertThat(solve(id, board).statusCode()).isEqualTo(200);
+        assertCurrentSnapshots(id, null, shop);
+        UUID nextBoard = fetchBoard(id, 6, board("Another ad", 9));
+        assertCurrentSnapshots(id, nextBoard, shop);
+        doThrow(notFound).when(client).buy(apiSession(id), "upstream", shop, "hpot");
+
+        // The recorded 404 commits with unknown outcome and the saved stats remain intact.
+        var unknown = buy(id, shop);
+        assertError(unknown, 502, "UPSTREAM_ERROR", true);
+        UUID attemptId = fieldId(unknown, "attemptId");
+        var attempt = purchases().findById(attemptId).orElseThrow();
+        assertThat(attempt.getHttpStatus()).isEqualTo(404);
+        assertThat(attempt.getExchangeOrder()).isEqualTo(7);
+        assertCurrentSnapshots(id, null, null);
+        assertSavedState(id, "ACTIVE", null, 0, 3, 4, 5, 1);
+        assertJson(purchaseHistory(id), 200, """
+                {"sessionId":"%s","attempts":[
+                  {"attemptId":"%s","shopSnapshotId":"%s","itemId":"hpot","itemName":"Potion","cost":50,
+                   "shoppingSuccess":null,"errorCode":"UPSTREAM_ERROR",
+                   "before":{"gold":3,"lives":0,"level":2,"turn":1},"after":null}]}
+                """.formatted(id, attemptId, shop));
+        assertThat(attempts.findHistory(id)).hasSize(1);
+    }
+
+    @Test
+    void buysTheSelectedPotionAndKeepsScoreAndHighScoreFromSolve() throws Exception {
+        UUID id = start();
+        UUID board = fetchBoard(id, 2, board("Selected", 9));
+        var saveScore = result(3, FAILED_SOLVE);
+        when(client.solve(apiSession(id), "upstream", board, AD)).thenReturn(saveScore);
+        assertThat(solve(id, board).statusCode()).isEqualTo(200);
+
+        // Buy the selected potion and retain the score fields recorded by Solve.
+        UUID shop = fetchPotion(id, 4);
+        when(client.buy(apiSession(id), "upstream", shop, "hpot")).thenReturn(result(5, """
+                {"shoppingSuccess":false,"gold":3,"lives":2,"level":2,"turn":2}
+                """));
+        var response = buy(id, shop);
+        UUID attemptId = fieldId(response, "attemptId");
+        assertJson(response, 200, """
+                {"attemptId":"%s","sessionId":"%s","shoppingSuccess":false,"status":"ACTIVE","closeReason":null,
+                  "gold":3,"lives":2,"level":2,"score":4,"highScore":5,"turn":2}
+                """.formatted(attemptId, id));
+        verify(client).buy(apiSession(id), "upstream", shop, "hpot");
+
+        assertSavedState(id, "ACTIVE", null, 2, 3, 4, 5, 2);
+        assertThat(purchases().findById(attemptId).orElseThrow().getItemId()).isEqualTo("hpot");
+    }
+
+    @Test
+    void savesOnlyValidArchivedReputationAndReturnsFullHistory(@TempDir Path archive) throws Exception {
+        UUID id = start();
+        UUID board = fetchBoard(id, 2, board("Selected", 12));
+        UUID shop = fetchPotion(id, 3);
+        UUID other = start();
+        var before = sessions.findById(id).orElseThrow();
+
+        // Use the real upstream client for investigations, including malformed and HTTP failures.
+        String precise = "0.12345678901234567890123456789";
+        String valid = "{\"people\":" + precise + ",\"state\":0,\"underworld\":-3}";
+        String[] bodies = {
+                valid,
+                "{\"people\":\"0.2\",\"state\":0,\"underworld\":0}",
+                "{\"people\":0.2,\"state\":null,\"underworld\":0}",
+                "{\"people\":0.2,\"state\":0}",
+                "{\"message\":\"missing game\"}",
+                valid,
+                valid,
+                valid
+        };
+        var dispatched = new AtomicInteger();
+        var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/api/v2/upstream/investigate/reputation", exchange -> {
+            try (exchange) {
+                int index = dispatched.getAndIncrement();
+                byte[] bytes = bodies[index].getBytes(UTF_8);
+                exchange.sendResponseHeaders(index == 4 ? 404 : 200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        upstream.start();
+        try {
+            var url = URI.create("http://127.0.0.1:" + upstream.getAddress().getPort() + "/api/v2");
+            var realClient = new GameApiClient(url, Duration.ofSeconds(1), Duration.ofSeconds(2), archive);
+            when(client.investigateReputation(any(), eq("upstream")))
+                    .thenAnswer(call -> realClient.investigateReputation(call.getArgument(0), "upstream"));
+
+            // Verify the first sample and check committed state after each failure.
+            assertJson(reputationHistory(id), 200, "[]");
+            var first = assertObservation(investigate(id), id, 1, 0, precise);
+            assertJson(reputationHistory(id), 200, "[" + first + "]");
+            for (int i = 1; i <= 4; i++) {
+                assertError(investigate(id), 502, "UPSTREAM_ERROR", false);
+                assertJson(reputationHistory(id), 200, "[" + first + "]");
+                assertThat(observations().findBySessionIdOrderByExchangeOrderAsc(id)).hasSize(1);
+                assertThat(sessions.findById(id).orElseThrow()).usingRecursiveComparison().isEqualTo(before);
+            }
+
+            // Keep identical successive samples and isolate another session's sample.
+            var second = assertObservation(investigate(id), id, 6, 0, precise);
+            var third = assertObservation(investigate(id), id, 7, 0, precise);
+            assertThat(second.get("observationId")).isNotEqualTo(third.get("observationId"));
+            var separate = assertObservation(investigate(other), other, 1, 0, precise);
+            assertJson(reputationHistory(other), 200, "[" + separate + "]");
+            assertJson(reputationHistory(id), 200, "[" + first + "," + second + "," + third + "]");
+            assertThat(sessions.findById(id).orElseThrow()).usingRecursiveComparison().isEqualTo(before);
+            assertCurrentSnapshots(id, board, shop);
+
+            // Make the earliest observation the newest by timestamp and verify dispatch ordering.
+            var jdbc = context.getBean(JdbcTemplate.class);
+            jdbc.update(
+                    "update reputation_observation set observed_at = '2099-01-01T00:00:00Z' where id = ?",
+                    UUID.fromString(first.get("observationId").asText())
+            );
+            var moved = first.deepCopy();
+            moved.put("observedAt", "2099-01-01T00:00:00Z");
+            assertJson(reputationHistory(id), 200, "[" + moved + "," + second + "," + third + "]");
+            assertThat(observations().findBySessionIdOrderByExchangeOrderAsc(id)).hasSize(3);
+
+            // Correlate all dispatched requests, valid observations, and raw failures.
+            var lines = Files.readAllLines(archive.resolve(id + ".ndjson"));
+            assertThat(lines).hasSize(14);
+            for (int i = 0; i < 7; i++) {
+                var archivedRequest = JSON.readTree(lines.get(i * 2));
+                var archivedResponse = JSON.readTree(lines.get(i * 2 + 1));
+                assertThat(archivedResponse.get("exchangeId")).isEqualTo(archivedRequest.get("exchangeId"));
+                assertThat(archivedResponse.get("exchangeOrder").asInt()).isEqualTo(i + 1);
+                assertThat(archivedResponse.get("body").asText()).isEqualTo(bodies[i]);
+                assertThat(archivedResponse.get("httpStatus").asInt()).isEqualTo(i == 4 ? 404 : 200);
+            }
+            assertThat(first.get("observationId")).isEqualTo(JSON.readTree(lines.get(0)).get("exchangeId"));
+            assertThat(second.get("observationId")).isEqualTo(JSON.readTree(lines.get(10)).get("exchangeId"));
+            assertThat(third.get("observationId")).isEqualTo(JSON.readTree(lines.get(12)).get("exchangeId"));
+            assertThat(dispatched.get()).isEqualTo(8);
+        } finally {
+            upstream.stop(0);
+        }
+    }
+
+    @Test
+    void investigatesAtZeroLivesAndAfterClosureWithNullableTurn() throws Exception {
+        UUID id = start();
+        var jdbc = context.getBean(JdbcTemplate.class);
+        jdbc.update("update game_session set lives = 0, turn = null where id = ?", id);
+        when(client.investigateReputation(apiSession(id), "upstream")).thenReturn(
+                result(2, "{\"people\":1,\"state\":0,\"underworld\":-3}"),
+                result(3, "{\"people\":1,\"state\":0,\"underworld\":-3}")
+        );
+
+        // An active session at zero lives remains eligible.
+        var zeroLives = sessions.findById(id).orElseThrow();
+        var first = assertObservation(investigate(id), id, 2, null, "1");
+        assertThat(sessions.findById(id).orElseThrow()).usingRecursiveComparison().isEqualTo(zeroLives);
+
+        // A closed session can still investigate and read its previous observations.
+        jdbc.update("update game_session set status = 'INTERRUPTED' where id = ?", id);
+        var closed = sessions.findById(id).orElseThrow();
+        var second = assertObservation(investigate(id), id, 3, null, "1");
+        assertJson(reputationHistory(id), 200, "[" + first + "," + second + "]");
+        assertThat(sessions.findById(id).orElseThrow()).usingRecursiveComparison().isEqualTo(closed);
+
+        // Without an upstream ID, saved history remains available and dispatch is rejected.
+        jdbc.update("update game_session set game_id = null where id = ?", id);
+        assertError(investigate(id), 409, "SESSION_CLOSED", false);
+        assertJson(reputationHistory(id), 200, "[" + first + "," + second + "]");
+        verify(client, times(2)).investigateReputation(any(), any());
+    }
+
+    @Test
+    void validatesReputationSessionIdsBeforeDispatch() throws Exception {
+        for (String route : List.of("/investigate/reputation", "/reputation/history")) {
+            String method = route.startsWith("/investigate") ? "POST" : "GET";
+            assertError(send(method, PATH + "/bad-id" + route, null), 400, "INVALID_REQUEST", false);
+            assertError(send(method, path(UUID.randomUUID()) + route, null), 404, "SESSION_NOT_FOUND", false);
+        }
+        verifyNoInteractions(client);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = GameApiException.FailureKind.class,
+            names = {"REQUEST_ARCHIVE", "OUTCOME_ARCHIVE", "TRANSPORT"})
+    void mapsReputationCaptureFailuresWithoutSaving(GameApiException.FailureKind kind) throws Exception {
+        UUID id = start();
+        var before = sessions.findById(id).orElseThrow();
+        var failure = mock(GameApiException.class);
+        when(failure.kind()).thenReturn(kind);
+        when(client.investigateReputation(apiSession(id), "upstream")).thenThrow(failure);
+
+        assertError(investigate(id), 502, "UPSTREAM_ERROR", false);
+        assertJson(reputationHistory(id), 200, "[]");
+        assertThat(observations().findBySessionIdOrderByExchangeOrderAsc(id)).isEmpty();
+        assertThat(sessions.findById(id).orElseThrow()).usingRecursiveComparison().isEqualTo(before);
+    }
+
+    @Test
+    void rejectsCompetingActionsWhileInvestigationHoldsTheLockAndAllowsSavedRead() throws Exception {
+        UUID id = start();
+        UUID board = fetchBoard(id, 2, board("Selected", 12));
+        UUID shop = fetchPotion(id, 3);
+        var sample = result(4, "{\"people\":1,\"state\":0,\"underworld\":-3}");
+        when(client.investigateReputation(apiSession(id), "upstream")).thenReturn(sample);
+        var first = assertObservation(investigate(id), id, 4, 0, "1");
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var later = result(5, "{\"people\":2,\"state\":0,\"underworld\":-3}");
+        doAnswer(call -> {
+            entered.countDown();
+            assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+            return later;
+        }).when(client).investigateReputation(apiSession(id), "upstream");
+
+        // Hold the write before commit and check conflicts and visibility across HTTP requests.
+        var inFlight = HTTP.sendAsync(investigationRequest(id), HttpResponse.BodyHandlers.ofString());
+        try {
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertError(investigate(id), 409, "ACTION_IN_PROGRESS", false);
+            assertError(buy(id, shop), 409, "ACTION_IN_PROGRESS", false);
+            assertError(solve(id, board), 409, "SOLVE_IN_PROGRESS", false);
+            assertJson(reputationHistory(id), 200, "[" + first + "]");
+            assertThat(inFlight).isNotDone();
+        } finally {
+            release.countDown();
+        }
+
+        // Confirm that the new result becomes visible at commit.
+        var second = assertObservation(inFlight.get(10, TimeUnit.SECONDS), id, 5, 0, "2");
+        assertJson(reputationHistory(id), 200, "[" + first + "," + second + "]");
+        verify(client, times(2)).investigateReputation(any(), any());
+        verify(client, never()).buy(any(), any(), any(), any());
+        verify(client, never()).solve(any(), any(), any(), any());
+    }
+
+    private static ObjectNode assertObservation(
+            HttpResponse<String> response,
+            UUID sessionId,
+            long order,
+            Integer turn,
+            String people
+    ) throws Exception {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        var body = (ObjectNode) EXACT_JSON.readTree(response.body());
+        UUID id = UUID.fromString(body.required("observationId").textValue());
+        Instant observed = Instant.parse(body.required("observedAt").textValue());
+        String expected = """
+                {"observationId":"%s","exchangeOrder":%d,"observedAt":"%s","lastKnownTurn":%s,
+                 "people":%s,"state":0,"underworld":-3}
+                """.formatted(
+                id,
+                order,
+                observed,
+                turn,
+                people
+        );
+        assertThat(body).isEqualTo(EXACT_JSON.readTree(expected));
+
+        var row = observations().findById(id).orElseThrow();
+        assertThat(row.getSessionId()).isEqualTo(sessionId);
+        assertThat(row.getExchangeOrder()).isEqualTo(order);
+        assertThat(row.getObservedAt()).isEqualTo(observed);
+        assertThat(row.getLastKnownTurn()).isEqualTo(turn);
+
+        assertThat(row.getPeople()).isEqualByComparingTo(new BigDecimal(people));
+        assertThat(row.getState()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(row.getUnderworld()).isEqualByComparingTo(BigDecimal.valueOf(-3));
+        return body;
+    }
+
+    private static ReputationObservationRepository observations() {
+        return context.getBean(ReputationObservationRepository.class);
+    }
+
+    private static HttpRequest investigationRequest(UUID id) {
+        return request("POST", path(id) + "/investigate/reputation", null);
+    }
+
+    private static HttpResponse<String> investigate(UUID id) throws Exception {
+        return HTTP.send(investigationRequest(id), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<String> reputationHistory(UUID id) throws Exception {
+        return send("GET", path(id) + "/reputation/history", null);
+    }
+
+    private static PurchaseAttemptRepository purchases() {
+        return context.getBean(PurchaseAttemptRepository.class);
+    }
+
+    private static void assertCurrentSnapshots(UUID id, UUID board, UUID shop) {
+        var saved = sessions.findById(id).orElseThrow();
+        assertThat(saved.getCurrentBoardId()).isEqualTo(board);
+        assertThat(saved.getCurrentShopId()).isEqualTo(shop);
+    }
+
+    private static UUID fetchPotion(UUID id, long order) throws Exception {
+        UUID snapshot = stubShop(id, order, """
+                [{"id":"hpot","name":"Potion","cost":50}]
+                """);
+        var response = send("GET", path(id) + "/shop", null);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(fieldId(response, "shopSnapshotId")).isEqualTo(snapshot);
+        return snapshot;
+    }
+
+    private static UUID stubShop(UUID id, long order, String payload) throws Exception {
+        var response = result(order, payload);
+        doReturn(response).when(client).shop(apiSession(id), "upstream");
+        return response.exchange().exchangeId();
+    }
+
+    private static HttpResponse<String> purchaseHistory(UUID id) throws Exception {
+        return send("GET", path(id) + "/shop/history", null);
+    }
+
+    private static HttpResponse<String> buy(UUID id, UUID snapshot) throws Exception {
+        return HTTP.send(buyRequest(id, snapshot), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpRequest buyRequest(UUID id, UUID snapshot) {
+        return request("POST", path(id) + "/shop/buy/hpot", """
+                {"shopSnapshotId":"%s"}
+                """.formatted(snapshot));
+    }
+
     private static UUID start() throws Exception {
         when(client.start(any())).thenReturn(result(1, START));
         var response = send("POST", PATH + "/start", null);
@@ -423,7 +961,7 @@ class GameControllerPostgresTest {
         assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
                 value -> assertThat(value).startsWith("application/json")
         );
-        assertThat(JSON.readTree(response.body())).isEqualTo(JSON.readTree(expected));
+        assertThat(EXACT_JSON.readTree(response.body())).isEqualTo(EXACT_JSON.readTree(expected));
     }
 
     private static void assertError(

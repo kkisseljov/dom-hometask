@@ -10,4 +10,13 @@
     <include file="features/game-history/db.changelog-game-history-202611270500-track-current-board.xml"
              relativeToChangelogFile="true"
     />
+    <include file="features/shop/db.changelog-shop-202611291200-create-shop-history.xml"
+             relativeToChangelogFile="true"
+    />
+    <include file="features/shop/db.changelog-shop-202611291300-seed-item-catalog.xml"
+             relativeToChangelogFile="true"
+    />
+    <include file="features/reputation/db.changelog-reputation-202611292300-create-observations.xml"
+             relativeToChangelogFile="true"
+    />
 </databaseChangeLog>

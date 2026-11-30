@@ -1,14 +1,17 @@
-import { ref, watch } from 'vue';
-import { readSolveHistory, type SolveAttempt } from '../gameApi';
+import { ref, shallowRef, watch } from 'vue';
 
-export function useSolveHistory(sessionId: () => string) {
-    const attempts = ref<SolveAttempt[] | null>(null);
+export function useSavedHistory<T>(
+    sessionId: () => string,
+    read: (id: string, signal: AbortSignal) => Promise<T[]>,
+    shouldRead: () => boolean = () => true,
+) {
+    const attempts = shallowRef<T[] | null>(null);
     const loading = ref(false);
     const error = ref('');
     let request: AbortController | undefined;
 
     async function refresh() {
-        // A solve can finish while the entry read is pending. Only the latest read can commit.
+        // An action can finish while the entry read is pending. Only the latest read can commit.
         request?.abort();
         const controller = new AbortController();
         const { signal } = controller;
@@ -17,13 +20,13 @@ export function useSolveHistory(sessionId: () => string) {
         error.value = '';
 
         try {
-            const savedAttempts = await readSolveHistory(sessionId(), signal);
+            const savedAttempts = await read(sessionId(), signal);
             if (!signal.aborted) {
                 attempts.value = savedAttempts;
             }
         } catch (failure) {
             if (!signal.aborted) {
-                error.value = failure instanceof Error ? failure.message : 'Could not read solve history.';
+                error.value = failure instanceof Error ? failure.message : 'Could not read saved history.';
             }
         } finally {
             if (!signal.aborted) {
@@ -35,8 +38,18 @@ export function useSolveHistory(sessionId: () => string) {
     watch(sessionId, (_id, _previous, onCleanup) => {
         onCleanup(() => request?.abort());
         attempts.value = null;
-        void refresh();
+        loading.value = false;
+        error.value = '';
+        if (shouldRead()) {
+            void refresh();
+        }
     }, { immediate: true, flush: 'sync' });
+
+    watch(shouldRead, (enabled) => {
+        if (enabled && !loading.value && !attempts.value && !error.value) {
+            void refresh();
+        }
+    });
 
     return { attempts, loading, error, refresh };
 }

@@ -1,41 +1,16 @@
 <script setup lang="ts">
 import NoticeBoard from '../../../features/game/board/NoticeBoard.vue';
-import GameStats from '../../../features/game/GameStats.vue';
 import SolveHistory from '../../../features/game/history/SolveHistory.vue';
-import { useSolveHistory } from '../../../features/game/history/useSolveHistory';
-import { useGameSession } from '../../../features/game/useGameSession';
+import { useGameContext } from './gameContext';
 
-const props = defineProps<{ sessionId: string }>();
-const {
-    attempts,
-    loading: historyLoading,
-    error: historyError,
-    refresh: refreshHistory,
-} = useSolveHistory(() => props.sessionId);
-
-const {
-    session,
-    previousStats,
-    loading,
-    error,
-    board,
-    result,
-    pending,
-    canLoadBoard,
-    canSolve,
-    loadBoard,
-    solve,
-} = useGameSession(() => props.sessionId, () => void refreshHistory());
+defineProps<{ sessionId: string }>();
+const { game, solves } = useGameContext();
+const { attempts, loading: historyLoading, error: historyError, refresh: refreshHistory } = solves;
+const { session, error, board, result, pending, canPlay, canSolve, loadBoard, solve } = game;
 </script>
 
 <template>
-    <h1>Game session</h1>
-
-    <p v-if="loading" role="status">
-        Loading saved game…
-    </p>
-    <GameStats v-if="session" :session="session" :previous-stats="previousStats" />
-    <p v-if="error" role="alert">
+    <p v-if="session && error" role="alert">
         {{ error }}
     </p>
 
@@ -46,11 +21,7 @@ const {
         Solving ad…
     </p>
 
-    <RouterLink v-if="session && !canSolve" :to="{ name: 'home' }">
-        Start a new game
-    </RouterLink>
-
-    <section v-if="canLoadBoard" aria-labelledby="notice-board-heading">
+    <section v-if="canPlay" aria-labelledby="notice-board-heading">
         <div class="board-toolbar">
             <h2 id="notice-board-heading">
                 Notice board
@@ -64,7 +35,13 @@ const {
             Loading board…
         </p>
         <div v-show="pending !== 'board'">
-            <NoticeBoard :key="sessionId" :snapshot="board" :can-solve="canSolve" @solve="solve" />
+            <NoticeBoard
+                :key="sessionId"
+                :snapshot="board"
+                :can-solve="canSolve"
+                :busy="pending !== null"
+                @solve="solve"
+            />
         </div>
     </section>
 

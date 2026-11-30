@@ -61,7 +61,11 @@ export class GameApiError extends Error {
     }
 }
 
-async function requestGame(path: string, options: RequestInit, expectedStatus: number) {
+export function gamePath(sessionId: string, suffix: string) {
+    return encodeURIComponent(sessionId) + '/' + suffix;
+}
+
+export async function requestGame(path: string, options: RequestInit, expectedStatus: number) {
     const url = new URL('/api/v1/games/' + path, window.location.origin);
     const response = await fetch(url, options);
     const body = await response.json().catch(() => null);
@@ -81,7 +85,7 @@ async function requestGame(path: string, options: RequestInit, expectedStatus: n
     return body;
 }
 
-function isGameSession(body: Record<string, unknown> | null): body is GameSession & Record<string, unknown> {
+export function isGameSession(body: Record<string, unknown> | null): body is GameSession & Record<string, unknown> {
     const hasSessionId = typeof body?.sessionId === 'string' && body.sessionId.length > 0;
     const hasLifecycle = body?.status === 'ACTIVE' || body?.status === 'INTERRUPTED';
     const hasCloseReason = body?.closeReason === null || body?.closeReason === 'UPSTREAM_NOT_FOUND';
@@ -114,20 +118,21 @@ export function readGameSession(sessionId: string, signal: AbortSignal) {
     return requestSession(encodeURIComponent(sessionId), { signal, cache: 'no-store' }, 200);
 }
 
-function isHistoryStats(value: unknown) {
+export function nullableStats(value: unknown, fields: string[]) {
     if (value === null) {
         return true;
     }
     const stats = value as Record<string, unknown> | undefined;
-    const fields = [
-        'turn',
-        'score',
-        'gold',
-        'lives',
-        'level',
-    ];
     return fields.every((field) => stats?.[field] === null || Number.isFinite(stats?.[field]));
 }
+
+const solveStatFields = [
+    'turn',
+    'score',
+    'gold',
+    'lives',
+    'level',
+];
 
 function isSolveAttempt(attempt: Record<string, unknown> | null) {
     return typeof attempt?.attemptId === 'string'
@@ -138,12 +143,12 @@ function isSolveAttempt(attempt: Record<string, unknown> | null) {
         && (attempt.success === null || typeof attempt.success === 'boolean')
         && (attempt.message === null || typeof attempt.message === 'string')
         && (attempt.errorCode === null || typeof attempt.errorCode === 'string')
-        && isHistoryStats(attempt.before)
-        && isHistoryStats(attempt.after);
+        && nullableStats(attempt.before, solveStatFields)
+        && nullableStats(attempt.after, solveStatFields);
 }
 
 export async function readSolveHistory(sessionId: string, signal: AbortSignal): Promise<SolveAttempt[]> {
-    const path = encodeURIComponent(sessionId) + '/history';
+    const path = gamePath(sessionId, 'history');
     const body = await requestGame(path, { signal, cache: 'no-store' }, 200);
     const hasAttempts = Array.isArray(body?.attempts) && body.attempts.every(isSolveAttempt);
     if (typeof body?.sessionId !== 'string' || !hasAttempts) {
@@ -162,7 +167,7 @@ function isBoardMessage(message: Record<string, unknown> | null) {
 }
 
 export async function fetchBoard(sessionId: string, signal: AbortSignal): Promise<BoardSnapshot> {
-    const path = encodeURIComponent(sessionId) + '/messages';
+    const path = gamePath(sessionId, 'messages');
     const body = await requestGame(path, { signal, cache: 'no-store' }, 200);
     const hasSnapshot = typeof body?.snapshotId === 'string' && body.snapshotId.length > 0;
     const hasMessages = Array.isArray(body?.messages) && body.messages.every(isBoardMessage);
@@ -179,7 +184,7 @@ export async function solveAd(
     snapshotId: string,
     signal: AbortSignal,
 ): Promise<SolveResult> {
-    const path = encodeURIComponent(sessionId) + '/solve/' + encodeURIComponent(adId);
+    const path = gamePath(sessionId, 'solve/' + encodeURIComponent(adId));
     const body = await requestGame(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

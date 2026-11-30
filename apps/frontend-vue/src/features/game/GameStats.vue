@@ -59,12 +59,4 @@ dd {
     font-weight: 650;
 }
 
-@media (min-width: 52rem) {
-    dl {
-        display: grid;
-        grid-auto-flow: column;
-        grid-auto-columns: minmax(0, max-content);
-        justify-content: start;
-    }
-}
 </style>

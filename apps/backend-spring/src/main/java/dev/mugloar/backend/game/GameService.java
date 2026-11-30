@@ -26,11 +26,17 @@ import static dev.mugloar.backend.game.api.GameApiException.FailureKind.HTTP_STA
 import static dev.mugloar.backend.game.api.GameApiException.FailureKind.REQUEST_ARCHIVE;
 import static dev.mugloar.backend.game.GameServiceException.Code.*;
 
+/**
+ * Starts manual games, captures notice boards, submits Solve attempts, and reads saved sessions
+ * and solve history. Spring opens transactions at the public workflow methods, with read-only
+ * transactions for the two saved-data reads.
+ */
 @Service
 @RequiredArgsConstructor
 public class GameService {
 
     private final GameApiClient client;
+    private final GameSessionService sessionLocks;
     private final GameSessionRepository sessions;
     private final BoardSnapshotRepository snapshots;
     private final BoardAdRepository ads;
@@ -57,6 +63,7 @@ public class GameService {
                     Instant.now(),
                     null,
                     GameApiPayload.stats(result.payload(), null),
+                    null,
                     null
             );
         } catch (GameApiException | IllegalArgumentException failure) {
@@ -69,9 +76,7 @@ public class GameService {
     public NoticeBoard fetchBoard(UUID sessionId) {
         requireSessionId(sessionId);
         // Serialize board changes and solves through the transaction commit.
-        GameSession session = sessions.findForUpdate(sessionId)
-                .orElseThrow(() -> new GameServiceException(SESSION_NOT_FOUND));
-        requireActive(session);
+        GameSession session = sessionLocks.lockActive(sessionId);
 
         BoardSnapshot snapshot;
         List<BoardAd> messages;
@@ -87,7 +92,9 @@ public class GameService {
                     session,
                     Instant.now(),
                     stats == null ? null : stats.getTurn(),
-                    exchangeId
+                    exchangeId,
+                    result.exchange().dispatchOrder(),
+                    stats == null ? null : stats.getLevel()
             );
             messages = GameApiPayload.ads(result.payload(), snapshot);
         } catch (GameApiException | IllegalArgumentException failure) {
@@ -110,14 +117,7 @@ public class GameService {
             throw new GameServiceException(INVALID_REQUEST, "A snapshot and ad are required.");
         }
 
-        // TODO: In the shop slice, compare Buy and Solve. If both repeat session lookup, locking, and
-        // playability checks, raise a GameSessionService extraction in Spring review.
-        if (!sessions.tryLockForSolve(sessionId)) {
-            throw new GameServiceException(SOLVE_IN_PROGRESS);
-        }
-        GameSession session = sessions.findForUpdate(sessionId)
-                .orElseThrow(() -> new GameServiceException(SESSION_NOT_FOUND));
-        requireActive(session);
+        GameSession session = sessionLocks.lockForAction(sessionId, SOLVE_IN_PROGRESS);
         GameStats before = session.getStats();
         if (before == null || before.getLives() == null || before.getLives() <= 0) {
             throw new GameServiceException(SESSION_CLOSED, "This game has no playable lives.");
@@ -165,7 +165,7 @@ public class GameService {
         }
 
         session.invalidateBoard();
-        session.applySolve(attempt.getAfter(), Instant.now());
+        session.applyStats(attempt.getAfter(), Instant.now());
         return new SolveResult(session, attempts.save(attempt));
     }
 
@@ -224,9 +224,5 @@ public class GameService {
         }
     }
 
-    private static void requireActive(GameSession session) {
-        if (!"ACTIVE".equals(session.getStatus()) || session.getGameId() == null) {
-            throw new GameServiceException(SESSION_CLOSED);
-        }
-    }
+
 }

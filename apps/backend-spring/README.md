@@ -1,4 +1,4 @@
-# Stage 1 Spring gameplay and persistence
+# Spring gameplay and persistence
 
 Use JDK 25 and Docker Compose. Run these commands from `apps/backend-spring`.
 
@@ -7,7 +7,7 @@ docker compose up -d --wait postgres
 .\mvnw.cmd spring-boot:run
 ```
 
-In IntelliJ, import `pom.xml` as a Maven project, select JDK 25, set the run configuration working directory to `apps/backend-spring`, and run `dev.mugloar.backend.BackendApplication` with the VM option `-Duser.timezone=UTC`. Maven sets the same option for the application and tests because PostgreSQL JDBC sends the JVM time zone during connection startup and the container can reject legacy host time zone names. PostgreSQL listens on loopback. Set `POSTGRES_PORT` for both Compose and Spring if port 5432 is in use. Spring applies the [Liquibase master changelog](src/main/resources/db/changelog/db.changelog-master.xml) and then Hibernate validates the mapping. The Stage 1 process initializes persistence at startup.
+In IntelliJ, import `pom.xml` as a Maven project, select JDK 25, set the run configuration working directory to `apps/backend-spring`, and run `dev.mugloar.backend.BackendApplication` with the VM option `-Duser.timezone=UTC`. Maven sets the same option for the application and tests because PostgreSQL JDBC sends the JVM time zone during connection startup and the container can reject legacy host time zone names. PostgreSQL listens on loopback. Set `POSTGRES_PORT` for both Compose and Spring if port 5432 is in use. Spring applies the [Liquibase master changelog](src/main/resources/db/changelog/db.changelog-master.xml) and then Hibernate validates the mapping. Spring initializes session, board, solve, and shop persistence at startup.
 
 ## Verification on disposable PostgreSQL
 
@@ -39,7 +39,7 @@ Run only the PostgreSQL HTTP suite while the disposable database is running and 
 
 [GameService](src/main/java/dev/mugloar/backend/game/GameService.java) starts manual games, captures notice boards, submits solves, and reads saved sessions and history. The [JPA repositories](src/main/java/dev/mugloar/backend/game/history) select the current snapshot and return attempts in archive dispatch order. Session and history reads use read-only transactions against PostgreSQL.
 
-Board capture and solve both lock the session row through commit. A solve also takes a transaction-scoped PostgreSQL advisory lock so a concurrent solve gets `SOLVE_IN_PROGRESS` before dispatch. Each dispatched solve saves its attempt, clears the current board, and applies any session changes together. Recorded upstream errors commit before the service returns the error with its attempt ID. The exchange archive is written outside the database transaction. If the database commit fails after dispatch, the archive retains the exchange for future recovery.
+Board capture and solve both lock the session row through commit. Buy and Solve share a transaction-scoped PostgreSQL advisory lock acquired before the session row lock. A competing Solve gets `SOLVE_IN_PROGRESS` and a competing Buy gets `ACTION_IN_PROGRESS` before dispatch. Each dispatched solve saves its attempt, clears the current board, and applies any session changes together. Recorded upstream errors commit before the service returns the error with its attempt ID. The exchange archive is written outside the database transaction. If the database commit fails after dispatch, the archive retains the exchange for future recovery.
 
 The current-board changeset adds a nullable reference on `game_session`. Capturing a board sets it, including for an empty board. A dispatched solve clears it, including when the outcome is unknown. Existing sessions start with an unset reference and need a fresh board before solving. Historical snapshots stay available for attempt history.
 
@@ -49,9 +49,15 @@ An `HTTP_STATUS` solve failure with status 404 interrupts the session with `UPST
 
 [GameServiceTest](src/test/java/dev/mugloar/backend/game/GameServiceTest.java) uses mocks. [GameControllerPostgresTest](src/test/java/dev/mugloar/backend/game/GameControllerPostgresTest.java) exercises the controller, service, and repositories over loopback HTTP against disposable PostgreSQL. It mocks the upstream client and reads committed state independently of the requests. Run the service tests alone with `.\mvnw.cmd "-Dtest=GameServiceTest" test`.
 
+## Shop and purchase history
+
+[ShopService](src/main/java/dev/mugloar/backend/game/ShopService.java) captures offers, dispatches Buy against the current shop snapshot, and reads purchase history. The [Stage 2 HTTP contract](../../DOMAIN.md#stage-2-http-contract-for-review) defines the routes and response examples. Shop IDs match the listing's archive exchange UUID. Each attempt links to the selected offer, which retains its observed name and price.
+
+A dispatched Buy clears both current snapshots. The attempt and any returned stat changes commit together, including when the recorded outcome is unknown. A dispatched Solve clears the board and keeps the current shop available while the session remains eligible. The PostgreSQL HTTP suite includes the Shop and Buy workflows.
+
 ## Game API client and exchange archive
 
-[GameApiClient](src/main/java/dev/mugloar/backend/game/api/GameApiClient.java) is the Spring client for Start, Messages, and Solve. Give each call a `GameApiSession` with the local session UUID and the play-mode string to record in the archive. Messages and Solve also take the upstream game ID, and Solve takes the snapshot UUID when available and the upstream ad ID.
+[GameApiClient](src/main/java/dev/mugloar/backend/game/api/GameApiClient.java) is the Spring client for Start, Messages, Solve, Shop, and Buy. Give each call a `GameApiSession` with the local session UUID and the play-mode string to record in the archive. Messages and Solve also take the upstream game ID, and Solve takes the snapshot UUID when available and the upstream ad ID. Shop takes the upstream game ID, and Buy also takes the listing exchange UUID and the upstream item ID.
 
 [GameApiResult](src/main/java/dev/mugloar/backend/game/api/GameApiResult.java) exposes the HTTP status and parsed JSON. Messages exposes the array for either upstream response shape. Start exposes the new upstream game ID in its payload. Both results and [GameApiException](src/main/java/dev/mugloar/backend/game/api/GameApiException.java) expose the exchange UUID and one-based dispatch order through `exchange()` once the request has been archived. Exceptions also expose the failure kind and HTTP status when available.
 

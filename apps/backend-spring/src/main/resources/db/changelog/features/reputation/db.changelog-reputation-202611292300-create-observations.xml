@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.31.xsd"
+>
+
+    <changeSet id="202611292300-01-reputation-create-observations" author="codex">
+        <createTable tableName="reputation_observation">
+            <column name="id" type="UUID">
+                <constraints primaryKey="true" primaryKeyName="pk_reputation_observation" nullable="false"/>
+            </column>
+            <column name="session_id" type="UUID">
+                <constraints nullable="false"/>
+            </column>
+            <column name="exchange_order" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="observed_at" type="TIMESTAMP(6) WITH TIME ZONE">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_known_turn" type="INTEGER"/>
+            <column name="people" type="NUMERIC">
+                <constraints nullable="false"/>
+            </column>
+            <column name="state" type="NUMERIC">
+                <constraints nullable="false"/>
+            </column>
+            <column name="underworld" type="NUMERIC">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <addForeignKeyConstraint baseTableName="reputation_observation"
+                                 baseColumnNames="session_id"
+                                 referencedTableName="game_session"
+                                 referencedColumnNames="id"
+                                 constraintName="fk_reputation_observation_session"
+        />
+
+        <addUniqueConstraint tableName="reputation_observation"
+                             columnNames="session_id, exchange_order"
+                             constraintName="uq_reputation_observation_session_order"
+        />
+    </changeSet>
+</databaseChangeLog>

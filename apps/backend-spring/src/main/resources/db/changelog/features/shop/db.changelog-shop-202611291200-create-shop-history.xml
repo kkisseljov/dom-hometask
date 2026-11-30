@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.31.xsd"
+>
+
+    <changeSet id="202611291200-01-shop-add-board-capture-metadata" author="codex">
+        <addColumn tableName="board_snapshot">
+            <column name="exchange_order" type="bigint"/>
+            <column name="captured_level" type="integer"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="202611291200-02-shop-create-shop-history" author="codex">
+        <sql>
+            CREATE TABLE shop_item (
+                id text CONSTRAINT pk_shop_item PRIMARY KEY,
+                name text NOT NULL,
+                description text NOT NULL
+            );
+
+            CREATE TABLE shop_snapshot (
+                id uuid CONSTRAINT pk_shop_snapshot PRIMARY KEY,
+                session_id uuid NOT NULL CONSTRAINT fk_shop_snapshot_session REFERENCES game_session(id),
+                captured_at timestamptz NOT NULL,
+                captured_turn integer,
+                exchange_order bigint NOT NULL,
+                CONSTRAINT uq_shop_snapshot_session UNIQUE (id, session_id)
+            );
+
+            ALTER TABLE game_session ADD COLUMN current_shop_id uuid;
+            ALTER TABLE game_session ADD CONSTRAINT fk_game_session_current_shop
+                FOREIGN KEY (current_shop_id, id) REFERENCES shop_snapshot(id, session_id);
+
+            CREATE TABLE shop_offer (
+                id uuid CONSTRAINT pk_shop_offer PRIMARY KEY,
+                snapshot_id uuid NOT NULL,
+                session_id uuid NOT NULL,
+                item_id text NOT NULL CONSTRAINT fk_shop_offer_item REFERENCES shop_item(id),
+                name text NOT NULL,
+                cost integer NOT NULL,
+                CONSTRAINT fk_shop_offer_snapshot FOREIGN KEY (snapshot_id, session_id)
+                    REFERENCES shop_snapshot(id, session_id),
+                CONSTRAINT uq_shop_offer_snapshot_item UNIQUE (snapshot_id, item_id),
+                CONSTRAINT uq_shop_offer_session_item UNIQUE (id, session_id, item_id)
+            );
+
+            CREATE TABLE purchase_attempt (
+                id uuid CONSTRAINT pk_purchase_attempt PRIMARY KEY,
+                offer_id uuid NOT NULL,
+                session_id uuid NOT NULL,
+                item_id text NOT NULL,
+                exchange_id uuid NOT NULL CONSTRAINT uq_purchase_attempt_exchange UNIQUE,
+                exchange_order bigint NOT NULL,
+                shopping_success boolean,
+                error_code text,
+                http_status integer,
+                before_gold integer,
+                before_lives integer,
+                before_level integer,
+                before_turn integer,
+                after_gold integer,
+                after_lives integer,
+                after_level integer,
+                after_turn integer,
+                CONSTRAINT fk_purchase_attempt_offer FOREIGN KEY (offer_id, session_id, item_id)
+                    REFERENCES shop_offer(id, session_id, item_id)
+            );
+
+            CREATE INDEX ix_purchase_attempt_session_order ON purchase_attempt (session_id, exchange_order);
+        </sql>
+    </changeSet>
+</databaseChangeLog>

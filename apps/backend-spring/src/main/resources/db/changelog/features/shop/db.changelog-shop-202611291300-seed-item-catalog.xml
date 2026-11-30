@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.31.xsd"
+>
+
+    <changeSet id="202611291300-01-shop-seed-item-catalog" author="codex">
+        <sql>
+            INSERT INTO shop_item (id, name, description)
+            VALUES
+                ('hpot', 'Healing potion', 'Observed effect: +1 life.'),
+                ('cs', 'Claw Sharpening', 'Effect unknown'),
+                ('gas', 'Gasoline', 'Effect unknown'),
+                ('wax', 'Copper Plating', 'Effect unknown'),
+                ('tricks', 'Book of Tricks', 'Effect unknown'),
+                ('wingpot', 'Potion of Stronger Wings', 'Effect unknown'),
+                ('ch', 'Claw Honing', 'Effect unknown'),
+                ('rf', 'Rocket Fuel', 'Effect unknown'),
+                ('iron', 'Iron Plating', 'Effect unknown'),
+                ('mtrix', 'Book of Megatricks', 'Effect unknown'),
+                ('wingpotmax', 'Potion of Awesome Wings', 'Effect unknown')
+            ON CONFLICT (id) DO NOTHING;
+        </sql>
+    </changeSet>
+</databaseChangeLog>
