@@ -28,6 +28,7 @@ import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.math.BigDecimal;
 import java.net.URI;
@@ -50,11 +51,11 @@ abstract class GameHttpTestSupport {
 
     static final ObjectMapper JSON = new ObjectMapper();
     static final ObjectReader EXACT_JSON = JSON.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
-    private static final String TEST_URL = System.getenv("S1_TEST_JDBC_URL");
     private final String schema = "game_http_" + UUID.randomUUID().toString().replace("-", "");
     static final String PATH = "/api/v1/games";
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 
+    private PostgreSQLContainer postgres;
     private ConfigurableApplicationContext context;
     private String baseUrl;
     MugloarClient client;
@@ -67,14 +68,17 @@ abstract class GameHttpTestSupport {
 
     @BeforeAll
     void startApplication() throws Exception {
-        executeSchemaSql("create schema " + schema);
-        schemaCreated = true;
+        postgres = new PostgreSQLContainer("postgres:17.12");
         try {
+            postgres.start();
+            executeSchemaSql("create schema " + schema);
+            schemaCreated = true;
+
             context = new SpringApplicationBuilder(BackendApplication.class, MockApiConfiguration.class)
                     .run(
-                            "--spring.datasource.url=" + TEST_URL + "?currentSchema=" + schema,
-                            "--spring.datasource.username=mugloar",
-                            "--spring.datasource.password=mugloar",
+                            "--spring.datasource.url=" + postgres.getJdbcUrl() + "?currentSchema=" + schema,
+                            "--spring.datasource.username=" + postgres.getUsername(),
+                            "--spring.datasource.password=" + postgres.getPassword(),
                             "--spring.jpa.open-in-view=false",
                             "--server.address=127.0.0.1",
                             "--server.port=0",
@@ -101,8 +105,11 @@ abstract class GameHttpTestSupport {
     void stopApplication() throws Exception {
         // Resources close in reverse order, preserving the first failure if both operations fail.
         AutoCloseable dropSchema = this::dropSchema;
-        try (dropSchema; var application = context) {
+        try (var database = postgres; dropSchema; var application = context) {
             context = null;
+        } finally {
+            postgres = null;
+            schemaCreated = false;
         }
     }
 
@@ -350,8 +357,10 @@ abstract class GameHttpTestSupport {
         return new GameApiResult(new GameApiExchangeMetadata(UUID.randomUUID(), order), 200, JSON.readTree(payload));
     }
 
-    private static void executeSchemaSql(String sql) throws Exception {
-        var connection = DriverManager.getConnection(TEST_URL, "mugloar", "mugloar");
+    private void executeSchemaSql(String sql) throws Exception {
+        var connection = DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()
+        );
         try (connection; var statement = connection.createStatement()) {
             statement.execute(sql);
         }

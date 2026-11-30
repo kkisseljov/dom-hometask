@@ -23,7 +23,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
-@RequiresDisposablePostgres
 class ReputationPostgresTest extends GameHttpTestSupport {
 
     @Test

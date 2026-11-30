@@ -11,7 +11,6 @@ import static dev.mugloar.backend.game.GameHttpFixtures.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
-@RequiresDisposablePostgres
 class GameActionContentionPostgresTest extends GameHttpTestSupport {
 
     @Test

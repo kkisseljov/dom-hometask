@@ -2,10 +2,10 @@ package dev.mugloar.backend.persistence;
 
 import dev.mugloar.backend.BackendApplication;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.DriverManager;
 import java.util.List;
@@ -13,15 +13,21 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@EnabledIfEnvironmentVariable(named = "S1_TEST_JDBC_URL", matches = "jdbc:postgresql://(127\\.0\\.0\\.1|localhost):[0-9]+/mugloar")
 class LiquibaseChangelogPostgresTest {
-
-    private static final String TEST_URL = System.getenv("S1_TEST_JDBC_URL");
 
     @Test
     void migratesOnStartupAndDoesNotReapplyChangesOnRestart() throws Exception {
-        // Confirm the database is empty before starting Spring.
-        var connection = DriverManager.getConnection(TEST_URL, "mugloar", "mugloar");
+        try (var postgres = new PostgreSQLContainer("postgres:17.12")) {
+            postgres.start();
+            assertEmptyPublicSchema(postgres);
+            verifyStartupAndRestart(postgres);
+        }
+    }
+
+    private void assertEmptyPublicSchema(PostgreSQLContainer postgres) throws Exception {
+        var connection = DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()
+        );
         try (connection; var statement = connection.createStatement()) {
             var tables = statement.executeQuery("""
                     select count(*) from information_schema.tables where table_schema = 'public'
@@ -33,10 +39,12 @@ class LiquibaseChangelogPostgresTest {
                         .isZero();
             }
         }
+    }
 
+    private void verifyStartupAndRestart(PostgreSQLContainer postgres) {
         // Start Spring to apply migrations and validate the Hibernate mapping.
         List<Map<String, Object>> firstRun;
-        try (var context = start()) {
+        try (var context = start(postgres)) {
             firstRun = changelog(context);
 
             assertThat(firstRun)
@@ -45,17 +53,17 @@ class LiquibaseChangelogPostgresTest {
         }
 
         // Restart against the same database and compare the Liquibase history.
-        try (var context = start()) {
+        try (var context = start(postgres)) {
             assertThat(changelog(context)).isEqualTo(firstRun);
         }
     }
 
-    private ConfigurableApplicationContext start() {
+    private ConfigurableApplicationContext start(PostgreSQLContainer postgres) {
         return new SpringApplicationBuilder(BackendApplication.class)
                 .run(
-                        "--spring.datasource.url=" + TEST_URL,
-                        "--spring.datasource.username=mugloar",
-                        "--spring.datasource.password=mugloar",
+                        "--spring.datasource.url=" + postgres.getJdbcUrl(),
+                        "--spring.datasource.username=" + postgres.getUsername(),
+                        "--spring.datasource.password=" + postgres.getPassword(),
                         "--server.address=127.0.0.1",
                         "--server.port=0"
                 );

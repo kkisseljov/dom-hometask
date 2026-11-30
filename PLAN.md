@@ -29,7 +29,7 @@ The main project session owns this plan, contract decisions, and joint review. T
 | S2-03 | Add the shop route, shared game stats and reputation header, and purchase history strip using the finalized Spring contracts. | Vue / `apps/frontend-vue` | Done | S2-01, S2-02. Accepted after Vue and main-session review. See verification below. |
 | S2-04 | Manually verify board, shop listing, and reputation at zero lives and after idle time. Check purchase behavior separately on disposable games and review the NDJSON captures to inform completion and action rules. | Developer / manual QA | Done | S2-03. See manual QA evidence below. |
 | S2-05 | Reorganize the Spring backend by gameplay capability and preserve the accepted behavior. | Spring / `apps/backend-spring` | Done | Baseline `ab09611`. Accepted after Spring and main-session review. See verification below. |
-| S2-06 | Reorganize Spring gameplay tests by capability and extract focused fixtures and shared test setup. | Spring / `apps/backend-spring` | Ready | Baseline `60f3548`. [Spring reviewer brief](apps/backend-spring/S2-06-test-reorganization-brief.md). |
+| S2-06 | Reorganize Spring gameplay tests by capability and extract focused fixtures and shared test setup. | Spring / `apps/backend-spring` | Done | Baseline `60f3548`. Accepted implementation `97f9c2c`. See verification below. |
 
 ### S2-02 verification
 
@@ -39,7 +39,7 @@ The HTTP tests check exact decimal round-tripping, committed state, repeated sam
 
 ### S2-05 scope and checkpoints
 
-Use baseline commit `ab09611` (`stage 2 - before refactor`) for comparison. The [S2-05 reorganization brief](apps/backend-spring/S2-05-reorganization-brief.md) records the package map, route ownership, and verification details. The Spring reviewer hands it off to a fresh implementation session.
+The reorganization was reviewed against baseline commit `ab09611` (`stage 2 - before refactor`). The [Spring README](apps/backend-spring/README.md) documents the resulting workflow entry points and route ownership.
 
 1. Move the upstream client to `integration.mugloar` as `MugloarClient` and move canonical UUID parsing to `infrastructure.http.binding.CanonicalUuidParser`. Verify request binding and exchange capture.
 2. Move entities, repositories and workflow services into the session, board, solve, shop and reputation packages. Keep one owner for shared action locking and keep transaction ownership visible at the service entry points.
@@ -60,14 +60,14 @@ The running connector's handling of slash-bearing IDs remains deferred.
 
 ### S2-06 Spring test reorganization
 
-Use the accepted post-S2-05 baseline `60f3548`. The Spring reviewer uses the [reviewer brief](apps/backend-spring/S2-06-test-reorganization-brief.md) to prepare the handoff for a fresh implementation session and compares the resulting scenarios and assertions with that baseline.
+Spring reviewed the scenario and assertion mapping between `60f3548` and `97f9c2c`. The reorganization kept 18 HTTP cases across five suites and 11 cases across three workflow service suites. The full Maven run passed all 45 tests, and the developer confirmed a green run with the documented Compose setup.
 
 - Start with `GameControllerPostgresTest`. Group scenarios by gameplay capability and keep shared Spring startup, disposable PostgreSQL, and HTTP transport setup in test support. Keep cross-capability contention scenarios together.
 - Introduce small named fixtures for repeated test data. Keep scenario-specific values and assertions visible in the tests. Define expected HTTP responses independently of production response mappers. Preserve raw payload fixtures where exact JSON, decimals, or NDJSON matters.
 - Align unit-test names with the services under test. Review `GameServiceTest` for a move to `SolveServiceTest`.
 - Preserve production behavior and existing coverage, including verification of committed state, rejection before dispatch, unknown outcomes after dispatch, and competing actions. Run the full Spring suite against disposable PostgreSQL and report counts and any coverage differences against the accepted 45-test baseline, including 18 HTTP cases.
 
-The developer reported that the full suite passed using the documented Compose workflow with `S1_TEST_JDBC_URL` set.
+Two non-blocking test maintainability findings remain. The shared HTTP support still combines lifecycle, transport, and gameplay helpers. A failed cleanup wait in a contention test can mask the original assertion failure.
 
 ### S2-03 verification
 
@@ -115,7 +115,9 @@ Use the random baseline to collect observations across difficulty labels. For th
 
 ## Test infrastructure follow-up
 
-Plan a separate Testcontainers task after S2-06. Make `mvnw.cmd test` and IntelliJ JUnit runs start disposable PostgreSQL 17.12 automatically when Docker is running. Preserve the separate HTTP schemas, the clean database used for both Liquibase starts, and the real transaction and advisory-lock checks. Verify 45 passing tests, including 18 HTTP cases, through both launchers without Compose setup or `S1_TEST_JDBC_URL`. A full run should report an unavailable Docker runtime as a failure. Update the Spring README and keep Compose for manual application startup. S3-01 can proceed independently of this task.
+The Testcontainers follow-up is accepted. Maven and native IntelliJ JUnit each ran 45 tests, including 18 HTTP cases, with zero failures or skips and no Compose setup or `S1_TEST_JDBC_URL`. The developer independently confirmed the one-command Maven run. PostgreSQL 17.12, separate HTTP schemas, both Liquibase starts on the same fresh database, and the existing transaction and advisory-lock assertions were preserved.
+
+A Docker access denial failed the full run and the focused Solve unit suite still passed. Container removal was checked after both successful launchers and a forced startup failure. Cleanup after an assertion failure or a forced teardown failure was not separately exercised. The [Spring README](apps/backend-spring/README.md#verification-on-disposable-postgresql) documents both launchers and manual application startup with Compose.
 
 ## Later stages
 

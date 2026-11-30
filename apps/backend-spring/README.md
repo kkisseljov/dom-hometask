@@ -11,23 +11,21 @@ In IntelliJ, import `pom.xml` as a Maven project, select JDK 25, set the run con
 
 ## Verification on disposable PostgreSQL
 
-Use a fresh Compose project and an unused port. The migration test requires an empty public schema. It starts Spring twice, validates the Hibernate mapping on both starts, and compares Liquibase history including checksums. Each HTTP suite starts its own Spring application on an ephemeral loopback port and creates a unique temporary schema. The gameplay tests use a mocked upstream client and read committed state independently of HTTP requests. The reputation archive scenario delegates to a real client pointed at a loopback stub. Maven skips the PostgreSQL tests when `S1_TEST_JDBC_URL` is unset.
+Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker running.
 
 ```powershell
-$env:POSTGRES_PORT = '55432'
-$env:S1_TEST_JDBC_URL = "jdbc:postgresql://127.0.0.1:${env:POSTGRES_PORT}/mugloar"
-$testProject = "mugloar-s1-$([guid]::NewGuid().ToString('N'))"
-docker compose -p $testProject up -d --wait postgres
-.\mvnw.cmd test
-docker compose -p $testProject down --volumes
-Remove-Item Env:S1_TEST_JDBC_URL, Env:POSTGRES_PORT
+.\mvnw.cmd clean test
 ```
 
-The [startup test](src/test/java/dev/mugloar/backend/persistence/LiquibaseChangelogPostgresTest.java) exercises the same application entry point used by IntelliJ. Session mappings are in [game/session](src/main/java/dev/mugloar/backend/game/session). Board mappings are in [game/board](src/main/java/dev/mugloar/backend/game/board). Solve history mappings are in [game/solve](src/main/java/dev/mugloar/backend/game/solve).
+Expect 45 passing tests, including 18 gameplay HTTP cases. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
-S1-01a was reverified with Java 25.0.1 on disposable PostgreSQL 17.12 started through Docker Compose. The startup test passed with four changesets applied on the first start and zero on restart. All four `DATABASECHANGELOG` rows recorded `codex` as the author after the one-time baseline correction.
+For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Leave database environment variables unset and run the JUnit configuration.
 
-Run the five PostgreSQL HTTP suites while the disposable database is running and `S1_TEST_JDBC_URL` is set. Use any single class name to run that suite on its own.
+The [startup test](src/test/java/dev/mugloar/backend/persistence/LiquibaseChangelogPostgresTest.java) starts Spring twice against the same database. It checks the initially empty public schema and compares Liquibase history, including checksums, after restart. Expect Hibernate validation on both starts, nine Liquibase changesets on startup, and zero on restart.
+
+Each HTTP suite uses a unique schema and starts its own Spring application on an ephemeral loopback port. Gameplay uses a mocked upstream client and verifies committed state independently of HTTP requests. The reputation archive scenario delegates to a real client pointed at a loopback stub.
+
+Run all five PostgreSQL HTTP suites with the selector below, or use one class name to run that suite independently.
 
 - [Session and board](src/test/java/dev/mugloar/backend/game/SessionBoardPostgresTest.java)
 - [Solve and history](src/test/java/dev/mugloar/backend/game/SolvePostgresTest.java)
@@ -53,7 +51,7 @@ The current-board changeset adds a nullable reference on `game_session`. Capturi
 
 An `HTTP_STATUS` solve failure with status 404 interrupts the session with `UPSTREAM_NOT_FOUND`. Transport and outcome archive failures keep the session active and record `UPSTREAM_ERROR` with the observed status, including 404. A request archive failure leaves the current board available because the client stops before dispatch.
 
-The [session](src/test/java/dev/mugloar/backend/game/session/GameSessionServiceTest.java), [board](src/test/java/dev/mugloar/backend/game/board/BoardServiceTest.java), and [Solve](src/test/java/dev/mugloar/backend/game/solve/SolveServiceTest.java) unit tests use mocks and run without PostgreSQL.
+The [session](src/test/java/dev/mugloar/backend/game/session/GameSessionServiceTest.java), [board](src/test/java/dev/mugloar/backend/game/board/BoardServiceTest.java), and [Solve](src/test/java/dev/mugloar/backend/game/solve/SolveServiceTest.java) unit tests use mocks and run without Docker.
 
 ```powershell
 .\mvnw.cmd "-Dtest=GameSessionServiceTest,BoardServiceTest,SolveServiceTest" test
