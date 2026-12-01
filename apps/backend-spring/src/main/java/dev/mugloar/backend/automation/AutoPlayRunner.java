@@ -1,9 +1,10 @@
 package dev.mugloar.backend.automation;
 
-import dev.mugloar.backend.automation.profile.AutoPlayProfile;
+import dev.mugloar.backend.analytics.difficulty.MissionDifficultyService;
 import dev.mugloar.backend.game.session.GameSessionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 import java.sql.SQLException;
@@ -21,34 +22,33 @@ class AutoPlayRunner {
 
     static final Duration DEFAULT_DELAY = Duration.ofMillis(200);
 
+    private static final String ACQUIRE_LOCK = "acquire";
+    private static final String RELEASE_LOCK = "release";
+
     private final AutoPlayRunLock runLock;
     private final GameSessionService sessions;
+    private final MissionDifficultyService missionDifficulties;
     private final AutoPlayActionExecutor actions;
 
     /**
      * Acquires the run lease and returns a summary of the last confirmed state.
      */
-    RunnerSummary run(
-            AutoPlayProfile profile,
-            Duration delay,
-            AutoPlayPause pause,
-            Consumer<RunnerActionEvent> events
-    ) {
+    RunnerSummary run(AutoPlayRunOptions options, Consumer<RunnerActionEvent> events) {
         var state = new AutoPlayRunState();
         RunStopReason reason;
-        String lockOperation = "acquire";
+        String lockOperation = ACQUIRE_LOCK;
         try (var lease = runLock.tryAcquire()) {
-            lockOperation = "release";
-            reason = lease == null
-                    ? RunStopReason.RUN_IN_PROGRESS
-                    : play(
-                    profile,
-                    delay,
-                    pause,
-                    events,
-                    state,
-                    lease
-            );
+            lockOperation = RELEASE_LOCK;
+            if (lease == null) {
+                reason = RunStopReason.RUN_IN_PROGRESS;
+            } else {
+                reason = play(
+                        options,
+                        events,
+                        state,
+                        lease
+                );
+            }
         } catch (SQLException failure) {
             log.error("Failed to {} automated run lock for session {}", lockOperation, state.getSessionId(), failure);
             reason = RunStopReason.LOCK_ERROR;
@@ -58,7 +58,7 @@ class AutoPlayRunner {
         }
         return new RunnerSummary(
                 state.getSessionId(),
-                profile.key(),
+                options.profile().key(),
                 reason,
                 state.getStats(),
                 state.getFirstTargetTurn()
@@ -69,9 +69,7 @@ class AutoPlayRunner {
      * Starts under the lease and reevaluates the rules after each confirmed action.
      */
     private RunStopReason play(
-            AutoPlayProfile profile,
-            Duration delay,
-            AutoPlayPause pause,
+            AutoPlayRunOptions options,
             Consumer<RunnerActionEvent> events,
             AutoPlayRunState state,
             AutoPlayRunLock.Lease lease
@@ -79,6 +77,7 @@ class AutoPlayRunner {
         if (isLeaseLost(lease, state.getSessionId())) {
             return RunStopReason.LOCK_LOST;
         }
+        var profile = options.profile();
         var start = AutoPlayActionExecutor.executeWorkflow(RunnerEventKind.START, state.getSessionId(), () -> {
             state.confirmStart(sessions.startAutomatedGame(profile.key()));
             return new AutoPlayActionResult(AutoPlayActionOutcome.COMPLETED, null, null);
@@ -95,6 +94,9 @@ class AutoPlayRunner {
             return RunStopReason.START_FAILED;
         }
         checkInterrupted();
+        if (!loadMissionDifficulties(state)) {
+            return RunStopReason.MISSION_DIFFICULTY_READ_FAILED;
+        }
 
         while (state.getStats().getLives() > 0) {
             var beforeDispatch = state.context();
@@ -110,7 +112,7 @@ class AutoPlayRunner {
                 );
                 return RunStopReason.NO_ELIGIBLE_MISSION;
             }
-            pause.waitFor(delay);
+            options.pause().waitFor(options.delay());
             if (isLeaseLost(lease, state.getSessionId())) {
                 return RunStopReason.LOCK_LOST;
             }
@@ -138,6 +140,19 @@ class AutoPlayRunner {
             checkInterrupted();
         }
         return RunStopReason.NO_LIVES;
+    }
+
+    /**
+     * Loads the run's catalog under the lease after the Start transaction commits.
+     */
+    private boolean loadMissionDifficulties(AutoPlayRunState state) {
+        try {
+            state.loadMissionDifficulties(missionDifficulties.readMissionDifficulties());
+            return true;
+        } catch (DataAccessException failure) {
+            log.error("Failed to read mission difficulty estimates for session {}", state.getSessionId(), failure);
+            return false;
+        }
     }
 
     /**

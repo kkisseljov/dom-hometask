@@ -1,5 +1,6 @@
 package dev.mugloar.backend.automation;
 
+import dev.mugloar.backend.analytics.difficulty.MissionDifficulty;
 import dev.mugloar.backend.automation.decision.DecisionContext;
 import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
 import dev.mugloar.backend.automation.decision.DecisionContext.ShopCapture;
@@ -9,10 +10,13 @@ import dev.mugloar.backend.game.session.GameStats;
 import dev.mugloar.backend.game.shop.ShopResponse;
 import lombok.Getter;
 
+import java.util.List;
 import java.util.UUID;
 
 /** Holds the mutable, confirmed state of one automated run and builds its decision views. */
 final class AutoPlayRunState {
+
+    private List<MissionDifficulty> missionDifficulties = List.of();
 
     @Getter
     private UUID sessionId;
@@ -31,6 +35,11 @@ final class AutoPlayRunState {
     void confirmStart(GameSession session) {
         sessionId = session.getId();
         applyStats(session.getStats());
+    }
+
+    /** Freezes the saved catalog for subsequent decisions in this run. */
+    void loadMissionDifficulties(List<MissionDifficulty> savedDifficulties) {
+        missionDifficulties = List.copyOf(savedDifficulties);
     }
 
     /** Stores the selected board snapshot, including a known empty board. */
@@ -67,7 +76,8 @@ final class AutoPlayRunState {
                 shop,
                 lastBuyDispatchTurn,
                 null,
-                lastPurchaseAtCurrentLives
+                lastPurchaseAtCurrentLives,
+                missionDifficulties
         );
     }
 

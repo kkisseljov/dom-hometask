@@ -1,5 +1,6 @@
 package dev.mugloar.backend.automation;
 
+import dev.mugloar.backend.analytics.difficulty.MissionDifficulty;
 import dev.mugloar.backend.automation.decision.AutoPlayAction;
 import dev.mugloar.backend.automation.decision.Decision;
 import dev.mugloar.backend.automation.decision.DecisionContext;
@@ -9,12 +10,14 @@ import dev.mugloar.backend.automation.decision.DecisionRule;
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
 import dev.mugloar.backend.automation.profile.RandomWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
+import dev.mugloar.backend.automation.rules.SolveEstimatedRewardMission;
 import dev.mugloar.backend.game.board.BoardAd;
 import dev.mugloar.backend.game.board.BoardService.NoticeBoard;
 import dev.mugloar.backend.game.session.GameStats;
 import dev.mugloar.backend.game.shop.ShopResponse;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -129,6 +132,125 @@ class AutoPlayProfileTest {
         assertThat(baseline.decide(context(0, 0, board(List.of()), null))).isEmpty();
     }
 
+    @Test
+    void ranksWithBothProbabilityAndReward() {
+        var estimates = List.of(estimate("high", "1.0", 1, 0), estimate("low", "0.5", 1, 1));
+        var higherProbabilityWins = board(List.of(ad("high", "high", 10), ad("low", "low", 18)));
+        var higherRewardWins = board(List.of(ad("high", "high", 10), ad("low", "low", 22)));
+        var rule = new SolveEstimatedRewardMission(lastChoice);
+
+        assertThat(rule.propose(estimatedContext(higherProbabilityWins, estimates)).orElseThrow().action())
+                .isEqualTo(new SolveMission(higherProbabilityWins.snapshotId(), "high"));
+        assertThat(rule.propose(estimatedContext(higherRewardWins, estimates)).orElseThrow().action())
+                .isEqualTo(new SolveMission(higherRewardWins.snapshotId(), "low"));
+    }
+
+    @Test
+    void choosesOnlyAmongExactTiesAcrossScales() {
+        var estimates = List.of(estimate("high", "1.00", 1, 0), estimate("low", "0.5", 1, 1));
+        var encoded = new BoardAd(
+                UUID.randomUUID(),
+                null,
+                "encoded",
+                "Encoded",
+                10,
+                5,
+                "high",
+                Map.of("encrypted", 1)
+        );
+        var captured = board(List.of(
+                ad("first", "high", 10),
+                encoded,
+                ad("last", "low", 20),
+                ad("lower", "high", 9)
+        ));
+
+        for (int index : List.of(0, 1)) {
+            var random = new RandomGenerator() {
+                @Override
+                public long nextLong() {
+                    throw new AssertionError("Expected a bounded choice");
+                }
+
+                @Override
+                public int nextInt(int bound) {
+                    assertThat(bound).isEqualTo(2);
+                    return index;
+                }
+            };
+            var rule = new SolveEstimatedRewardMission(random);
+            assertThat(rule.propose(estimatedContext(captured, estimates)).orElseThrow().action())
+                    .isEqualTo(new SolveMission(captured.snapshotId(), index == 0 ? "first" : "last"));
+        }
+    }
+
+    @Test
+    void distinguishesMeasuredZeroFromMissingEstimatesAndFallsBackAcrossEligibleAds() {
+        var rule = new SolveEstimatedRewardMission(lastChoice);
+        var unavailable = estimate("unknown", null, 0, 0);
+        var zero = estimate("Zero", "0", 0, 1);
+        var captured = board(List.of(
+                ad("zero", "Zero", 1),
+                ad("missing-probability", "unknown", 100),
+                ad("unmatched", "zero", 100),
+                ad("no-label", null, 100)
+        ));
+
+        assertThat(rule.propose(estimatedContext(captured, List.of(unavailable, zero))).orElseThrow().action())
+                .isEqualTo(new SolveMission(captured.snapshotId(), "zero"));
+
+        var fallback = board(List.of(ad("unknown", "unknown", 100), ad("unmatched", "zero", 1)));
+        assertThat(rule.propose(estimatedContext(fallback, List.of(unavailable, zero))).orElseThrow().action())
+                .isEqualTo(new SolveMission(fallback.snapshotId(), "unmatched"));
+    }
+
+    @Test
+    void requestsCaptureForMissingBoardAndStopsForEmptyOrEncodedBoard() {
+        var rule = new SolveEstimatedRewardMission(lastChoice);
+        var encoded = ad("encoded", Map.of("encrypted", 1));
+
+        assertThat(rule.propose(estimatedContext(null, List.of())).orElseThrow().action())
+                .isEqualTo(new CaptureBoard());
+        assertThat(rule.propose(estimatedContext(board(List.of()), List.of()))).isEmpty();
+        assertThat(rule.propose(estimatedContext(board(List.of(encoded)), List.of()))).isEmpty();
+    }
+
+    private static MissionDifficulty estimate(String label, String probability, long successes, long failures) {
+        return new MissionDifficulty(
+                label,
+                successes,
+                failures,
+                0,
+                probability == null ? null : new BigDecimal(probability),
+                null
+        );
+    }
+
+    private static BoardAd ad(String id, String label, int reward) {
+        return new BoardAd(
+                UUID.randomUUID(),
+                null,
+                id,
+                "Mission",
+                reward,
+                5,
+                label,
+                Map.of()
+        );
+    }
+
+    private static DecisionContext estimatedContext(NoticeBoard board, List<MissionDifficulty> estimates) {
+        return new DecisionContext(
+                new GameStats(3, 0, 2, 0, 0, 0),
+                board,
+                null,
+                null,
+                null,
+                null,
+                estimates
+        );
+    }
+
     private AutoPlayAction action(DecisionContext context) {
         return baseline.decide(context).orElseThrow().action();
     }
@@ -148,7 +270,8 @@ class AutoPlayProfileTest {
                 capture,
                 null,
                 null,
-                null
+                null,
+                List.of()
         );
     }
 
@@ -166,7 +289,8 @@ class AutoPlayProfileTest {
                 capture,
                 null,
                 null,
-                purchase
+                purchase,
+                List.of()
         );
         return healing.decide(decisionContext).orElseThrow().action();
     }
@@ -180,6 +304,15 @@ class AutoPlayProfileTest {
     }
 
     private static BoardAd ad(String id, Map<String, Object> extraFields) {
-        return new BoardAd(UUID.randomUUID(), null, id, "Mission", 15, 5, null, extraFields);
+        return new BoardAd(
+                UUID.randomUUID(),
+                null,
+                id,
+                "Mission",
+                15,
+                5,
+                null,
+                extraFields
+        );
     }
 }

@@ -4,8 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mugloar.backend.BackendApplication;
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
-import dev.mugloar.backend.automation.profile.RandomWithHealingProfile;
-import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
+import dev.mugloar.backend.automation.profile.AutoPlayProfileRegistry;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 
@@ -13,10 +12,7 @@ import java.io.PrintStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
-import java.util.function.Function;
 import java.util.random.RandomGenerator;
-import java.util.stream.Collectors;
 
 /**
  * Adapts the command line to automated play and renders the runner's output.
@@ -27,10 +23,6 @@ public final class AutoPlayCli {
     private static final String LIST = "--list-autoplay-profiles";
     private static final String PROFILE = "--profile=";
     private static final String DELAY = "--autoplay-delay-ms=";
-    private static final List<ProfileEntry> PROFILES = List.of(
-            new ProfileEntry(RandomWithShopProfile.KEY, RandomWithShopProfile::create),
-            new ProfileEntry(RandomWithHealingProfile.KEY, RandomWithHealingProfile::create)
-    );
 
     private AutoPlayCli() {
     }
@@ -61,7 +53,7 @@ public final class AutoPlayCli {
             return 2;
         }
         if (options.profile() == null) {
-            PROFILES.forEach(profile -> out.println(profile.key()));
+            AutoPlayProfileRegistry.keys().forEach(out::println);
             return 0;
         }
 
@@ -71,12 +63,8 @@ public final class AutoPlayCli {
                 .run(options.springArgs())
         ) {
             var runner = context.getBean(AutoPlayRunner.class);
-            var summary = runner.run(
-                    options.profile().factory().apply(RandomGenerator.getDefault()),
-                    options.delay(),
-                    Thread::sleep,
-                    event -> printJson(out, json, "action", event)
-            );
+            var runOptions = new AutoPlayRunOptions(options.profile(), options.delay(), Thread::sleep);
+            var summary = runner.run(runOptions, event -> printJson(out, json, "action", event));
 
             printJson(out, json, "summary", summary);
             return summary.completedNormally() ? 0 : 1;
@@ -117,21 +105,9 @@ public final class AutoPlayCli {
         if (!run || list || profileKey == null || profileKey.isBlank()) {
             throw new IllegalArgumentException("Use --list-autoplay-profiles or --autoplay --profile=<listed-key>.");
         }
-        var profile = resolveProfile(profileKey);
+        var profile = AutoPlayProfileRegistry.create(profileKey, RandomGenerator.getDefault());
         Duration pause = delay == null ? AutoPlayRunner.DEFAULT_DELAY : delay;
         return new Options(profile, pause, springArgs.toArray(String[]::new));
-    }
-
-    private static ProfileEntry resolveProfile(String key) {
-        return PROFILES.stream()
-                .filter(profile -> profile.key().equals(key))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Unknown autoplay profile '%s'. Available profiles: %s.".formatted(
-                                key,
-                                PROFILES.stream().map(ProfileEntry::key).collect(Collectors.joining(", "))
-                        )
-                ));
     }
 
     /**
@@ -164,10 +140,7 @@ public final class AutoPlayCli {
     /**
      * Holds validated CLI settings and the arguments passed to Spring.
      */
-    private record Options(ProfileEntry profile, Duration delay, String[] springArgs) {
-    }
-
-    private record ProfileEntry(String key, Function<RandomGenerator, AutoPlayProfile> factory) {
+    private record Options(AutoPlayProfile profile, Duration delay, String[] springArgs) {
     }
 
     /**

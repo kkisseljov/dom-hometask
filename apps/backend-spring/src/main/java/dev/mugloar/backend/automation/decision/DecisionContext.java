@@ -1,9 +1,12 @@
 package dev.mugloar.backend.automation.decision;
 
+import dev.mugloar.backend.analytics.difficulty.MissionDifficulty;
 import dev.mugloar.backend.game.board.BoardService.NoticeBoard;
 import dev.mugloar.backend.game.reputation.ReputationObservation;
 import dev.mugloar.backend.game.session.GameStats;
 import dev.mugloar.backend.game.shop.ShopResponse;
+
+import java.util.List;
 
 /** The confirmed state, known snapshots, and run progress shared by all rules in one decision step. */
 public record DecisionContext(
@@ -12,7 +15,8 @@ public record DecisionContext(
         ShopCapture shop,
         Integer lastBuyDispatchTurn,
         ReputationObservation latestReputation,
-        ConfirmedPurchase lastPurchaseAtCurrentLives
+        ConfirmedPurchase lastPurchaseAtCurrentLives,
+        List<MissionDifficulty> missionDifficulties
 ) {
     /** Pairs a shop snapshot with the confirmed turn at capture. */
     public record ShopCapture(ShopResponse response, int turn) {}

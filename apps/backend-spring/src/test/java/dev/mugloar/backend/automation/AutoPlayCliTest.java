@@ -14,7 +14,9 @@ class AutoPlayCliTest {
         var output = new ByteArrayOutputStream();
         int status = AutoPlayCli.execute(new String[]{"--list-autoplay-profiles"}, new PrintStream(output), System.err);
         assertThat(status).isZero();
-        assertThat(output.toString().lines()).containsExactly("random-with-shop-v2", "random-with-healing-v1");
+        assertThat(output.toString().lines()).containsExactly(
+                "random-with-shop-v2", "random-with-healing-v1", "estimated-reward-with-healing-v1"
+        );
     }
 
     @Test
@@ -37,7 +39,7 @@ class AutoPlayCliTest {
                 "--profile=<listed-key>",
                 "Unknown autoplay profile 'unknown'.",
                 "Unknown autoplay profile 'random-with-shop-v1'.",
-                "Available profiles: random-with-shop-v2, random-with-healing-v1.",
+                "Available profiles: random-with-shop-v2, random-with-healing-v1, estimated-reward-with-healing-v1.",
                 "nonnegative integer"
         );
     }

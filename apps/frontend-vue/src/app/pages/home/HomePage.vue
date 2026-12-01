@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { onBeforeUnmount, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { RouterLink, useRouter } from 'vue-router';
 import { startGame } from '../../../features/game/gameApi';
 
 const router = useRouter();
@@ -45,4 +45,9 @@ async function start() {
         {{ pending ? 'Starting game…' : 'Start new game' }}
     </button>
     <p v-if="error" role="alert">{{ error }}</p>
+    <p>
+        <RouterLink :to="{ name: 'autoplay' }">
+            Automated play
+        </RouterLink>
+    </p>
 </template>

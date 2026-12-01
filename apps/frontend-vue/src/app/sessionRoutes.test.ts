@@ -28,6 +28,42 @@ function startedResponse() {
     });
 }
 
+describe('shared navigation', () => {
+    it('opens Home and both placeholders without sending requests', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+        // Verify the shared navigation and follow History back to Home.
+        const { router, wrapper } = await openApp('/');
+        const links = wrapper.findAll('nav a').map((link) => [ link.text(), link.attributes('href') ]);
+        const expectedLinks = [
+            [ 'Home', '/' ],
+            [ 'History', '/history' ],
+            [ 'Analytics', '/analytics' ],
+        ];
+        expect(links).toEqual(expectedLinks);
+        expect(wrapper.get('nav a[aria-current="page"]').text()).toBe('Home');
+        await wrapper.get('nav a[href="/history"]').trigger('click');
+        await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('History'));
+        expect(router.currentRoute.value.path).toBe('/history');
+        expect(wrapper.get('nav a[aria-current="page"]').text()).toBe('History');
+        await wrapper.get('nav a[href="/"]').trigger('click');
+        await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Dragons of Mugloar'));
+
+        // Follow the separate automated-play link and open both placeholder URLs directly.
+        const autoplay = wrapper.get('main a[href="/autoplay"]');
+        expect(autoplay.text()).toBe('Automated play');
+        await autoplay.trigger('click');
+        await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Automated play'));
+        expect(router.currentRoute.value.path).toBe('/autoplay');
+        const directHistory = await openApp('/history');
+        const directAutoplay = await openApp('/autoplay');
+        expect(directHistory.wrapper.get('h1').text()).toBe('History');
+        expect(directAutoplay.wrapper.get('h1').text()).toBe('Automated play');
+        await flushPromises();
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+});
+
 describe('saved game routes', () => {
     it('opens home without a request and starts once with a bodyless POST', async () => {
         const startGate = Promise.withResolvers<void>();

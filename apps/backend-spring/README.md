@@ -17,7 +17,7 @@ Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker runn
 .\mvnw.cmd clean test
 ```
 
-Expect 68 passing tests. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
+Expect 75 passing tests. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
 For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Leave database environment variables unset and run the JUnit configuration.
 
@@ -78,7 +78,17 @@ Launch the healing profile with the same database setup.
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=random-with-healing-v1"
 ```
 
-`random-with-healing-v1` selects random eligible missions and prioritizes an affordable `hpot` at exactly one confirmed life. With unknown offers, it captures the shop at 50 gold or more and then uses the captured price. If the potion is missing or unaffordable, mission play continues. A confirmed rejection suppresses further healing purchases until the confirmed life count changes. Either profile stops on an unknown mutation outcome.
+`random-with-healing-v1` selects random eligible missions and prioritizes an affordable `hpot` at exactly one confirmed life. With unknown offers, it captures the shop at 50 gold or more and then uses the captured price. If the potion is missing or unaffordable, mission play continues. A confirmed rejection suppresses further healing purchases until the confirmed life count changes. All profiles stop on an unknown mutation outcome.
+
+Launch the estimated reward profile with the same database setup.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=estimated-reward-with-healing-v1"
+```
+
+This profile uses the same healing rule and ranks eligible unencoded ads by estimated probability times advertised reward. Exact ties are random. When no eligible ad has an estimate, the profile chooses randomly among all eligible ads.
+
+For every profile, the runner reads the saved difficulty catalog once under the run lease after Start commits and before the first decision. An empty catalog allows play. A failed Start skips the read. If the read fails, the CLI exits with status 1 and reports `MISSION_DIFFICULTY_READ_FAILED`, the saved session ID, and the confirmed Start stats in the usual summary. Start is the only upstream call in that case.
 
 The CLI emits JSON action and summary lines alongside Spring and Maven logs. The summary reports the saved session ID when available, the stop reason, final confirmed stats, and the first confirmed turn at or above 1,000 points. Running out of lives or eligible missions exits successfully, including below 1,000. An execution failure exits nonzero. The Maven and IntelliJ launch instructions use the root `.game-exchanges` directory for both manual and automated sessions. The NDJSON `playMode` field identifies the mode.
 

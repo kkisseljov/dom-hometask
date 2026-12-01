@@ -3,7 +3,7 @@ package dev.mugloar.backend.analytics.difficulty;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-record MissionDifficulty(
+public record MissionDifficulty(
         String label,
         long successCount,
         long failureCount,

@@ -22,7 +22,8 @@ public class MissionDifficultyService {
         return repository.replaceEstimates();
     }
 
-    List<MissionDifficulty> readMissionDifficulties() {
+    /** Reads the saved catalog in label order without recalculating it. */
+    public List<MissionDifficulty> readMissionDifficulties() {
         return repository.findAll();
     }
 }

@@ -20,6 +20,7 @@ Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, 
 - Qualify enum values at references in workflow code. For example, use `DeliveryOutcome.REJECTED` and `RunStopReason.INTERRUPTED` so the value's role is visible where it is used. An enum switch already identifies the type in its selector, so its case labels may stay unqualified.
 - When a runner grows, give execution, confirmed state transitions, and reporting identifiable owners. For example, `DeliveryRunner` selects a command and decides when to stop, `DeliveryActionExecutor` calls the workflow service, and `DeliveryRunState` applies confirmed results. Build one read-only decision view from run state per arbitration pass. A report that a step was skipped belongs to reporting or progress, with no executable command.
 - Construct a simple result where its fields are known. For example, `new DeliveryResult(DeliveryOutcome.COMPLETED, receiptId)` keeps the outcome and receipt visible. Extract a helper when it owns a shared policy, such as translating a workflow failure into a result.
+- When the same settings travel together through a workflow, give the group a name. For example, pass `DeliveryOptions` and `events` to `run` and `dispatch`. Put the delivery settings in `DeliveryOptions` and keep the event consumer visible at the call site.
 
 ## Workflow transactions
 

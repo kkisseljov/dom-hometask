@@ -1,6 +1,7 @@
 package dev.mugloar.backend.automation;
 
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
+import dev.mugloar.backend.automation.profile.EstimatedRewardWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
 import dev.mugloar.backend.automation.rules.SolveRandomMission;
@@ -50,6 +51,7 @@ class AutoPlayPostgresTest {
             [{"id":"hpot","name":"Potion","cost":50},{"id":"expensive","name":"Upgrade","cost":51}]
             """;
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String ESTIMATED_PROFILE = EstimatedRewardWithHealingProfile.KEY;
     private static final Duration FAST_DELAY = Duration.ofMillis(7);
     private static final ConcurrentLinkedQueue<Reply> REPLIES = new ConcurrentLinkedQueue<>();
     private static final List<String> REQUESTS = new CopyOnWriteArrayList<>();
@@ -552,6 +554,146 @@ class AutoPlayPostgresTest {
         assertThat(context.getBean(GameSessionRepository.class).count()).isEqualTo(before);
     }
 
+    @Test
+    void estimatedCliHealsThenSolvesTheMissionWithHighestExpectedReward() throws Exception {
+        // Seed a 90 versus 80 expected reward so the higher advertised reward loses.
+        jdbc().update("""
+                insert into mission_difficulty (
+                    label, success_count, failure_count, unknown_count, estimated_probability, calculated_at
+                ) values
+                    ('Test likely', 9, 1, 2, 0.9, '2026-12-01T10:00:00.123456Z'),
+                    ('Test risky', 2, 3, 1, 0.4, '2026-12-01T10:01:00Z')
+                """);
+        try {
+            var replies = List.of(
+                    start(1, 50, 0, 0),
+                    shop(SHOP),
+                    buy(200, buyPayload(true, 2, 0, 1)),
+                    board("""
+                            [
+                              {"adId":"likely","message":"Likely","reward":100,"expiresIn":5,
+                               "probability":"Test likely"},
+                              {"adId":"risky","message":"Risky","reward":200,"expiresIn":5,
+                               "probability":"Test risky"}
+                            ]
+                            """),
+                    new Reply("POST /game/solve/likely", 200, solvePayload(false, 0, 0, 0, 2))
+            );
+            prepare(replies);
+            var output = new ByteArrayOutputStream();
+
+            assertThat(runCli(output, ESTIMATED_PROFILE)).isZero();
+            assertRequests(replies);
+
+            // Compare the committed attempts against the archive and the CLI's Solve attempt ID.
+            var summary = outputSummary(output);
+            assertThat(summary.required("stopReason").asText()).isEqualTo("NO_LIVES");
+            UUID id = UUID.fromString(summary.required("sessionId").asText());
+            var saved = context.getBean(GameSessionRepository.class).findById(id).orElseThrow();
+            assertThat(saved.getStrategyVersion()).isEqualTo(ESTIMATED_PROFILE);
+
+            var archived = archiveRequests(id);
+            assertThat(archived).hasSize(5);
+            UUID shopId = UUID.fromString(exchangeId(archived.get(1)));
+            UUID boardId = UUID.fromString(exchangeId(archived.get(3)));
+            assertThat(archived.get(2).required("snapshotId").asText()).isEqualTo(shopId.toString());
+            assertThat(archived.get(4).required("snapshotId").asText()).isEqualTo(boardId.toString());
+
+            assertThat(jdbc().queryForMap("""
+                    select o.snapshot_id, a.item_id, a.before_lives, a.shopping_success, a.exchange_id
+                    from purchase_attempt a join shop_offer o on a.offer_id = o.id
+                    where a.session_id = ?
+                    """, id))
+                    .containsEntry("snapshot_id", shopId)
+                    .containsEntry("item_id", "hpot")
+                    .containsEntry("before_lives", 1)
+                    .containsEntry("shopping_success", true)
+                    .containsEntry("exchange_id", UUID.fromString(exchangeId(archived.get(2))));
+            var lines = output.toString(UTF_8).lines().toList();
+            assertThat(lines).hasSize(6);
+            var solve = JSON.readTree(lines.get(4)).required("payload");
+            assertThat(solve.required("action").asText()).isEqualTo("SOLVE");
+            UUID attemptId = UUID.fromString(solve.required("attemptId").asText());
+            assertThat(jdbc().queryForMap("""
+                    select ad.snapshot_id, ad.ad_id, a.id, a.exchange_id, a.success
+                    from solve_attempt a join board_ad ad on a.board_ad_id = ad.id
+                    join board_snapshot b on b.id = ad.snapshot_id
+                    where b.session_id = ?
+                    """, id))
+                    .containsEntry("snapshot_id", boardId)
+                    .containsEntry("ad_id", "likely")
+                    .containsEntry("id", attemptId)
+                    .containsEntry("exchange_id", UUID.fromString(exchangeId(archived.get(4))))
+                    .containsEntry("success", false);
+        } finally {
+            jdbc().update("delete from mission_difficulty where label in ('Test likely', 'Test risky')");
+        }
+    }
+
+    @Test
+    void emptyCatalogFallsBackToAnEligibleMission() throws Exception {
+        jdbc().execute("alter table mission_difficulty rename to saved_mission_difficulty");
+        try {
+            jdbc().execute("create table mission_difficulty (like saved_mission_difficulty)");
+            var replies = List.of(start(2, 0, 0, 0), board(BOARD), solve(200, solvePayload(false, 0, 0, 0, 1)));
+            prepare(replies);
+            var output = new ByteArrayOutputStream();
+
+            assertThat(runCli(output, ESTIMATED_PROFILE)).isZero();
+            assertRequests(replies);
+            assertThat(outputSummary(output).required("stopReason").asText()).isEqualTo("NO_LIVES");
+        } finally {
+            jdbc().execute("drop table if exists mission_difficulty");
+            jdbc().execute("alter table saved_mission_difficulty rename to mission_difficulty");
+        }
+    }
+
+    @Test
+    void catalogReadFailureStopsEveryProfileAfterCommittedStart() throws Exception {
+        jdbc().execute("alter table mission_difficulty rename to saved_mission_difficulty");
+        try {
+            var sessions = context.getBean(GameSessionRepository.class);
+
+            // Without the catalog, each profile still commits Start and reports its confirmed state.
+            for (String key : List.of(ESTIMATED_PROFILE, RandomWithShopProfile.KEY, RandomWithHealingProfile.KEY)) {
+                var replies = List.of(start(1, 50, 75, 4));
+                prepare(replies);
+                var output = new ByteArrayOutputStream();
+                long before = sessions.count();
+
+                assertThat(runCli(output, key)).isEqualTo(1);
+                assertRequests(replies);
+                var summary = outputSummary(output);
+                assertThat(summary.required("stopReason").asText()).isEqualTo("MISSION_DIFFICULTY_READ_FAILED");
+                assertThat(summary.required("profile").asText()).isEqualTo(key);
+                assertThat(summary.required("stats")).isEqualTo(JSON.readTree("""
+                        {"lives":1,"gold":50,"level":2,"score":75,"highScore":75,"turn":4}
+                        """));
+
+                UUID id = UUID.fromString(summary.required("sessionId").asText());
+                var saved = sessions.findById(id).orElseThrow();
+                assertThat(saved.getStrategyVersion()).isEqualTo(key);
+                assertThat(saved.getStats().getTurn()).isEqualTo(4);
+                assertThat(sessions.count()).isEqualTo(before + 1);
+            }
+
+            // A rejected Start reports its own failure even when the catalog is unavailable.
+            var replies = List.of(new Reply("POST /game/start", 503, "{}"));
+            prepare(replies);
+            var output = new ByteArrayOutputStream();
+            long before = sessions.count();
+
+            assertThat(runCli(output, ESTIMATED_PROFILE)).isEqualTo(1);
+            assertRequests(replies);
+            var summary = outputSummary(output);
+            assertThat(summary.required("stopReason").asText()).isEqualTo("START_FAILED");
+            assertThat(summary.required("sessionId").isNull()).isTrue();
+            assertThat(sessions.count()).isEqualTo(before);
+        } finally {
+            jdbc().execute("alter table saved_mission_difficulty rename to mission_difficulty");
+        }
+    }
+
     private static int runCli(ByteArrayOutputStream output, String profileKey) {
         var args = new ArrayList<>(List.of(applicationArgs()));
         args.addAll(List.of("--autoplay", "--profile=" + profileKey, "--autoplay-delay-ms=0"));
@@ -599,7 +741,7 @@ class AutoPlayPostgresTest {
             Consumer<RunnerActionEvent> events
     ) {
         var runner = context.getBean(AutoPlayRunner.class);
-        return runner.run(profile, delay, pause, events);
+        return runner.run(new AutoPlayRunOptions(profile, delay, pause), events);
     }
 
     private static List<JsonNode> archiveRequests(UUID sessionId) throws Exception {
