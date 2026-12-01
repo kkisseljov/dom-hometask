@@ -4,6 +4,8 @@ import java.util.UUID;
 
 /** An upstream gameplay command selected by a decision rule. */
 public sealed interface AutoPlayAction {
+    /** Measures reputation for the running session. */
+    record InvestigateReputation() implements AutoPlayAction {}
     /** Captures the notice board for the running session. */
     record CaptureBoard() implements AutoPlayAction {}
     /** Captures shop offers for the running session. */

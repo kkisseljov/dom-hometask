@@ -19,7 +19,9 @@ class AutoPlayCliTest {
                 "random-with-healing-v1",
                 "estimated-reward-with-healing-v1",
                 "least-sampled-with-healing-v1",
-                "rot13-probe-with-healing-v1"
+                "rot13-probe-with-healing-v1",
+                "reputation-after-solve-v1",
+                "reputation-after-solve-5-turn-min-v1"
         );
     }
 
@@ -45,7 +47,8 @@ class AutoPlayCliTest {
                 "Unknown autoplay profile 'random-with-shop-v1'.",
                 "Available profiles: random-with-shop-v2, random-with-healing-v1, "
                         + "estimated-reward-with-healing-v1, least-sampled-with-healing-v1, "
-                        + "rot13-probe-with-healing-v1.",
+                        + "rot13-probe-with-healing-v1, reputation-after-solve-v1, "
+                        + "reputation-after-solve-5-turn-min-v1.",
                 "nonnegative integer"
         );
     }

@@ -5,6 +5,7 @@ import dev.mugloar.backend.automation.decision.DecisionContext;
 import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
 import dev.mugloar.backend.automation.decision.DecisionContext.ShopCapture;
 import dev.mugloar.backend.game.board.BoardService.NoticeBoard;
+import dev.mugloar.backend.game.reputation.ReputationObservation;
 import dev.mugloar.backend.game.session.GameSession;
 import dev.mugloar.backend.game.session.GameStats;
 import dev.mugloar.backend.game.shop.ShopResponse;
@@ -30,6 +31,8 @@ final class AutoPlayRunState {
     private Integer lastBuyDispatchTurn;
     // Keep a list of confirmed attempts if a profile needs to remember several purchases at the same life count.
     private ConfirmedPurchase lastPurchaseAtCurrentLives;
+    private ReputationObservation latestReputation;
+    private boolean reputationMeasurementPending;
 
     /** Records the committed session and its initial stats. */
     void confirmStart(GameSession session) {
@@ -53,8 +56,17 @@ final class AutoPlayRunState {
     }
 
     /** Applies committed Solve stats and synchronizes the cached selections. */
-    void confirmSolve(GameSession session) {
+    void confirmSolve(GameSession session, boolean success) {
         applyMutation(session);
+        if (success) {
+            reputationMeasurementPending = true;
+        }
+    }
+
+    /** Records the observation without replacing confirmed stats or selections. */
+    void confirmReputation(ReputationObservation observation) {
+        latestReputation = observation;
+        reputationMeasurementPending = false;
     }
 
     /** Applies the committed Buy result and records the turn before dispatch for the purchase interval. */
@@ -69,15 +81,15 @@ final class AutoPlayRunState {
 
     /** Builds the view shared by all rules during the next arbitration pass. */
     DecisionContext context() {
-        // Automated runs currently start fresh and make no reputation observations.
         return new DecisionContext(
                 stats,
                 board,
                 shop,
                 lastBuyDispatchTurn,
-                null,
+                latestReputation,
                 lastPurchaseAtCurrentLives,
-                missionDifficulties
+                missionDifficulties,
+                reputationMeasurementPending
         );
     }
 

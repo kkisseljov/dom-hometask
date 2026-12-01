@@ -6,6 +6,7 @@ import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase
 import dev.mugloar.backend.game.GameServiceException;
 import dev.mugloar.backend.game.board.BoardService;
 import dev.mugloar.backend.game.purchase.PurchaseService;
+import dev.mugloar.backend.game.reputation.ReputationService;
 import dev.mugloar.backend.game.shop.ShopService;
 import dev.mugloar.backend.game.solve.SolveService;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,7 @@ class AutoPlayActionExecutor {
     private final ShopService shops;
     private final SolveService solves;
     private final PurchaseService purchases;
+    private final ReputationService reputation;
 
     /** Executes a winning command using the pre-dispatch turn to record a confirmed Buy. */
     AutoPlayActionResult executeAction(AutoPlayAction action, AutoPlayRunState state, DecisionContext beforeDispatch) {
@@ -51,10 +53,14 @@ class AutoPlayActionExecutor {
             }
             case SolveMission solve -> {
                 var result = solves.solve(sessionId, solve.snapshotId(), solve.adId());
-                state.confirmSolve(result.session());
                 var attempt = result.attempt();
+                state.confirmSolve(result.session(), attempt.getSuccess());
                 var outcome = attempt.getSuccess() ? AutoPlayActionOutcome.COMPLETED : AutoPlayActionOutcome.REJECTED;
                 yield new AutoPlayActionResult(outcome, attempt.getId(), null);
+            }
+            case InvestigateReputation ignored -> {
+                state.confirmReputation(reputation.investigateReputation(sessionId));
+                yield new AutoPlayActionResult(AutoPlayActionOutcome.COMPLETED, null, null);
             }
         });
     }

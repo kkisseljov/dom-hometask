@@ -6,7 +6,7 @@ import static dev.mugloar.backend.automation.decision.AutoPlayAction.*;
 
 /** Stable CLI event labels for lifecycle steps and gameplay actions. */
 enum RunnerEventKind {
-    START, CAPTURE_BOARD, SOLVE, CAPTURE_SHOP, BUY, STOP;
+    START, CAPTURE_BOARD, SOLVE, CAPTURE_SHOP, BUY, STOP, INVESTIGATE_REPUTATION;
 
     /** Maps a typed gameplay command to its reporting label. */
     static RunnerEventKind forAction(AutoPlayAction action) {
@@ -15,6 +15,7 @@ enum RunnerEventKind {
             case CaptureShop ignored -> CAPTURE_SHOP;
             case SolveMission ignored -> SOLVE;
             case BuyItem ignored -> BUY;
+            case InvestigateReputation ignored -> INVESTIGATE_REPUTATION;
         };
     }
 }

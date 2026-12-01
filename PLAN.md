@@ -118,7 +118,7 @@ Allow one active automated run across launchers that share the database. Acquire
 
 The [CLI](apps/backend-spring/README.md) runs `random-with-shop-v2`. The profile selects a random eligible mission and considers a random affordable Buy from turn five. It reuses current offers and waits at least five confirmed turns between Buy dispatches, counted from the pre-dispatch turn. An unaffordable opportunity remains open. See the [profile rules](DOMAIN.md#proposed-automated-strategy-selection) for the active behavior. Preserve the first confirmed turn at or above 1,000 and the final confirmed stats. HTTP launch, reputation investigation, and a Vue screen are follow-ups.
 
-Report execution failures through the CLI stop reason and a nonzero exit status. Finishing below target is a normal result. Count failed starts without a saved session separately. Use `strategy_version` for the profile key and defer its rename and persistent run termination status.
+Report execution failures through the CLI stop reason and a nonzero exit status. Finishing below target is a normal result. Count failed starts without a saved session separately. Stage 3 stores the profile key in `strategy_version`. S4-04 renames the column. Persistent run termination status remains a follow-up.
 
 ### S3-01 verification
 
@@ -144,21 +144,26 @@ Add Spring diagnostic logging during Stage 3. Include upstream dispatch and resp
 
 Time budget is about eight hours. Prioritize a verified start-to-summary stream and the paginated History table. Review the Spring contracts before handing off each Vue task.
 
-| ID | Task | Target | Depends on |
-| --- | --- | --- | --- |
-| S4-01 | Add opt-in reputation investigation rules for after Solve and every five turns. | Spring | Existing investigation workflow and automation rules |
-| S4-02 | Emit readable automation logs and stream a run through a Spring controller. | Spring | Existing runner. S4-01 adds investigation events. |
-| S4-03 | Start a profile from Automated play and display streamed events and the final summary. | Vue | Verified S4-02 HTTP contract |
-| S4-04 | Expose saved session summaries with stable pagination using Spring `Pageable`. | Spring | Saved sessions |
-| S4-05 | Show the paginated session table on History. | Vue | Verified S4-04 HTTP contract |
-| S4-06 | Classify mission types during backfill and board capture. | Spring, optional | Time remaining after the core tasks |
+| ID | Task | Target | Status | Depends on |
+| --- | --- | --- | --- | --- |
+| S4-01 | Add opt-in reputation investigation rules for after Solve and every five turns. | Spring | Done | Stage 3 baseline `d4ed28b`. Accepted after Spring and main-session review. |
+| S4-02 | Emit readable automation logs and stream a run through a Spring controller. | Spring | Ready | Accepted S4-01. [Spring reviewer handoff](apps/backend-spring/S4-02-autoplay-stream-reviewer-brief.md). |
+| S4-03 | Start a profile from Automated play and display streamed events and the final summary. | Vue | Planned | Verified S4-02 HTTP contract |
+| S4-04 | Rename the stored profile column and expose saved session summaries with stable pagination using Spring `Pageable`. | Spring | Planned | Saved sessions |
+| S4-05 | Show the paginated session table on History. | Vue | Planned | Verified S4-04 HTTP contract |
+| S4-06 | Classify mission types during backfill and board capture. | Spring, optional | Planned | Time remaining after the core tasks |
 
-- **Reputation.** Compose each rule into its own opt-in profile. Only a Solve with `success: true` triggers either rule. The first investigates once after each such Solve. The second investigates after a successful Solve at confirmed turn five or later, then waits at least five confirmed turns from the saved turn before the previous investigation. A failure at turn five followed by success at turn six triggers at six and next becomes eligible at eleven. A measurement updates the latest known reputation and does not invent a new turn. On investigation failure, stop with an execution failure and preserve the prior confirmed state. Use one live smoke run per rule to verify behavior.
-- **Logs and HTTP.** Reuse the runner event consumer as the output boundary. Existing action events follow execution and carry the confirmed result state. Add a pre-dispatch decision event for the chosen action and its input state. Include the saved session start and final summary. Format each line once and give the same text to the application logger and HTTP stream. Use a compact board line with ad IDs, rewards, and saved estimates when available. Truncate mission messages and keep raw exchanges in NDJSON. Stream plain text through POST. A run that already holds the lease rejects a competing launch before Start. For a disconnected client, propose stopping after the current call once the server observes the disconnect, recording the interruption on the saved session, and releasing the lease on exit. Verify that a subsequent launch succeeds after cleanup. Keep navigation-independent Vue stream ownership and reconnection as follow-ups.
+- **Reputation.** The after-Solve profile investigates once after each successful Solve while lives remain. In the interval profile, a successful Solve opens a pending measurement. The current confirmed turn must reach five for the first measurement or the previous observation's `lastKnownTurn + 5` afterward. Buy and unsuccessful Solve can advance the turn without clearing the pending measurement. A successful investigation clears it, even if several successful solves preceded it. Verify the [automated reputation contract](DOMAIN.md#automated-reputation-investigation) and use one live smoke run per rule. Keep profile keys and the stop on investigation failure.
+- **Logs and HTTP.** Deliver readable CLI output at INFO first and retain legacy JSON payloads at DEBUG. Then implement the [agreed HTTP stream and local interruption contract](DOMAIN.md#automated-play-cli-and-http-stream). Reuse the runner event consumer and one formatter for the application logger and stream. Include a compact board line with ad IDs, rewards, and saved estimates when available. Truncate mission messages and keep raw exchanges in NDJSON. Verify delivery before the upstream action finishes, the busy summary, and a fresh launch after disconnect cleanup. Keep navigation-independent Vue stream ownership and reconnection as follow-ups.
 - **History.** Page a session summary with its latest successful reputation observation, or null if none is saved. Include the confirmed stats, mode, profile, and stored lifecycle fields. Wrap the Spring `Page` as `PageDto<T>` with `items`, zero-based `page`, `size`, `totalElements`, and `totalPages`. Specify a stable sort with a unique tie breaker. Verify paging and the latest reputation selection through HTTP before Vue consumes it.
+- **Stored profile naming.** In S4-04, add a Liquibase changeset that renames `game_session.strategy_version` to `profile_version`. Preserve existing keys and nulls. Update the JPA property to `profileVersion` and align current queries, test fixtures and assertions, and documentation. Include the ROT13 verification SQL. Preserve applied changesets and verify both a clean install and migration of a database containing pre-rename session rows. Use profile terminology in the new History contract.
 - **Mission types.** If time permits, add a `mission_type` catalog and a nullable type reference on `board_ad`. Classify known patterns with ordered regex rules shared by capture and a repeatable backfill. Retain the original message and leave unmatched ads unclassified. Use the type in logs when available. Prefer a repeatable maintenance command for new patterns so applied Liquibase changesets can remain intact.
 
 Each S4 brief includes one main workflow and one consequential failure with the expected sequence of actions and observable results.
+
+### S4-01 verification
+
+The final Spring run passed all 101 tests with no failures, errors, or skips. Reviewed the exact request sequences and committed measurements for threshold crossings after Buy and failed Solve, multiple pending successes, zero lives, and termination after an investigation error. In live session `f9df0a7a-e0cc-4dd5-9ffb-fe6ab2348ca2`, the after-Solve profile investigated immediately after each of 13 successful Solves. In live session `beaca81b-a2aa-4572-97c6-e083b2d0bec2`, the interval profile made 14 investigations at confirmed turns five through 70, including two thresholds reached by Buy. Configurable rule priority remains a future option when a profile needs it.
 
 ## Stage 5 — Submission
 

@@ -16,7 +16,8 @@ public record DecisionContext(
         Integer lastBuyDispatchTurn,
         ReputationObservation latestReputation,
         ConfirmedPurchase lastPurchaseAtCurrentLives,
-        List<MissionDifficulty> missionDifficulties
+        List<MissionDifficulty> missionDifficulties,
+        boolean reputationMeasurementPending
 ) {
     /** Pairs a shop snapshot with the confirmed turn at capture. */
     public record ShopCapture(ShopResponse response, int turn) {}

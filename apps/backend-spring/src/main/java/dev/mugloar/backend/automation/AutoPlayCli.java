@@ -2,6 +2,8 @@ package dev.mugloar.backend.automation;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import dev.mugloar.backend.BackendApplication;
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
 import dev.mugloar.backend.automation.profile.AutoPlayProfileRegistry;
@@ -10,6 +12,7 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 
 import java.io.PrintStream;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.random.RandomGenerator;
@@ -57,7 +60,8 @@ public final class AutoPlayCli {
             return 0;
         }
 
-        var json = new ObjectMapper();
+        var timestamps = new SimpleModule().addSerializer(Instant.class, ToStringSerializer.instance);
+        var json = new ObjectMapper().registerModule(timestamps);
         try (var context = new SpringApplicationBuilder(BackendApplication.class)
                 .web(WebApplicationType.NONE)
                 .run(options.springArgs())

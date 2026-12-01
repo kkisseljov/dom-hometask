@@ -210,7 +210,7 @@ The CLI currently exposes `random-with-shop-v2`. It chooses a random eligible un
 
 The CLI also exposes `random-with-healing-v1`. It chooses random eligible unencoded missions and gives `hpot` priority at one confirmed life. For an unknown shop, 50 confirmed gold is the capture threshold based on the observed potion price. This can defer discovery of a cheaper offer. With a current snapshot, use the captured price. An observed rejected potion purchase suppresses healing until the life count changes. The rule uses the latest confirmed purchase at the current life count, which covers this profile's only purchase type. An unknown Buy stops the run without retry.
 
-The 1,000-point milestone measures the profile. A started game can end normally below target. Report the final score, milestone, and stop reason. An execution failure uses a nonzero CLI exit status. Count failed starts without a saved session separately from started games in baseline reports. Persist the profile key in `game_session.strategy_version` for S3-01. A column rename and persistent failed-start or run termination status are follow-ups.
+The 1,000-point milestone measures the profile. A started game can end normally below target. Report the final score, milestone, and stop reason. An execution failure uses a nonzero CLI exit status. Count failed starts without a saved session separately from started games in baseline reports. Stage 3 stores the profile key in `game_session.strategy_version`. S4-04 renames the column to `profile_version` and preserves saved keys and nulls. Persistent failed-start or run termination status remains a follow-up.
 - Compare success rates by difficulty label and task type with counts and uncertainty intervals. Allow filtering by dragon level and play mode.
 - Compare advertised rewards across task types. Chart reputation changes by task type when before and after measurements are available.
 - Inspect immediate changes after each purchase and compare later solve outcomes by purchased item, difficulty label, and dragon level. Record whether a purchase changes the labels on the notice board. Treat comparisons from observed play as associations because purchases depend on game progress and available gold.
@@ -219,6 +219,24 @@ The 1,000-point milestone measures the profile. A started game can end normally 
 - Explore associations between numeric variables with scatter plots and offer grouping or filtering for categorical variables. Compare within relevant groups when selection strategy or dragon level may affect the result.
 
 ## Workflows and acceptance
+
+### Automated play CLI and HTTP stream
+
+S4-02 makes readable messages the default CLI output at INFO. Existing JSON action and summary payloads are available at DEBUG. Preserve CLI exit status semantics. Publish the chosen decision before executing its workflow and the confirmed result afterward. Render the readable messages once for the logger and the HTTP stream.
+
+- `GET /api/v1/autoplay/profiles` returns HTTP 200 and a JSON array of registered profile keys in registry order.
+- `POST /api/v1/autoplay/runs` accepts JSON `{"profile":"random-with-healing-v1"}`. Invalid or missing input returns HTTP 400 with `{"code":"INVALID_REQUEST"}`. An unregistered key returns HTTP 400 with `{"code":"UNKNOWN_PROFILE"}`. Validate before opening the stream.
+- A valid launch returns HTTP 200 with `Content-Type: text/plain; charset=UTF-8` and `Cache-Control: no-store`. Flush LF-delimited lines incrementally. The terminal line starts with `SUMMARY ` followed by JSON with `sessionId`, `profile`, `stopReason`, `stats`, and `firstTargetTurn`. Missing values are explicit nulls. EOF without a terminal line is incomplete. A competing launch returns only the summary with `RUN_IN_PROGRESS` and dispatches no Start.
+
+Stop the run on the first observed stream write or flush failure. An already dispatched workflow may finish and commit. Dispatch no further gameplay requests after detecting the failure. If Start saved a session that is still active, record `INTERRUPTED` with `closeReason: CLIENT_DISCONNECTED` and `closedAt` in a short session transaction under the run lease. Preserve confirmed stats, snapshots, `lastResponseAt`, and any earlier closure. Release the lease even if saving the interruption fails. If only writing the summary fails after the run has finished, preserve the saved game result.
+
+### Automated reputation investigation
+
+The after-Solve profile investigates once after each Solve with `success: true` while lives remain. The interval profile requires at least one successful Solve since Start or the previous successful investigation, and a current confirmed turn of at least five for the first observation or at least the previous observation's `lastKnownTurn + 5` thereafter. Buy and unsuccessful Solve can advance the turn without clearing a pending measurement. A successful investigation consumes the pending measurement and updates the latest known reputation. Multiple successes before the threshold still produce one measurement. Investigation does not supply a new confirmed turn. At zero lives, dispatch no investigation. Investigation failure stops the run with a nonzero exit and preserves the prior confirmed state.
+
+- A successful Solve at turn four followed by a Buy that confirms turn five yields an investigation at turn five.
+- After an investigation at turn six, a successful Solve at turn ten followed by an unsuccessful Solve at turn eleven yields an investigation at turn eleven. Further failed solves alone yield no observation.
+- An unsuccessful Solve at turn five with no preceding success yields no observation. A successful Solve at turn six yields the first observation and sets the next threshold to eleven.
 
 ### Manual play
 

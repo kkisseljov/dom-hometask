@@ -17,7 +17,7 @@ Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker runn
 .\mvnw.cmd clean test
 ```
 
-Expect 95 passing tests. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
+Expect 101 passing tests. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
 For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Set the working directory to `apps/backend-spring` so the autoplay suite can read the verification SQL. Leave database environment variables unset and run the JUnit configuration.
 
@@ -123,8 +123,19 @@ The CLI emits JSON action and summary lines alongside Spring and Maven logs. The
 The focused automation suites exercise the profile, the CLI, and the real gameplay workflows with Testcontainers PostgreSQL and a loopback upstream.
 
 ```powershell
-.\mvnw.cmd "-Dtest=AutoPlayProfileTest,AutoPlayCliTest,AutoPlayPostgresTest" test
+.\mvnw.cmd "-Dtest=AutoPlayProfileTest,AutoPlayCliTest,AutoPlayPostgresTest,ReputationPostgresTest" test
 ```
+
+### Automated reputation
+
+Both opt-in profiles use estimated-reward missions and healing. When a measurement is due and lives remain, investigation takes priority.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=reputation-after-solve-v1"
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=reputation-after-solve-5-turn-min-v1"
+```
+
+The first profile measures immediately after each successful Solve while lives remain. In the five-turn profile, a successful Solve opens a pending measurement. The first threshold is confirmed turn five. Later thresholds are five turns beyond the preceding observation's saved turn. Buy and unsuccessful Solve can reach the threshold while a measurement is pending. A successful investigation consumes the pending measurement, leaves confirmed stats and selections intact, and updates the latest observation in runner events. A failed investigation ends the run with `ACTION_FAILED` and exit status 1.
 
 ### ROT13 probe
 

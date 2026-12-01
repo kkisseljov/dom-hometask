@@ -8,6 +8,7 @@ import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase
 import dev.mugloar.backend.automation.decision.DecisionContext.ShopCapture;
 import dev.mugloar.backend.automation.decision.DecisionRule;
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
+import dev.mugloar.backend.automation.profile.AutoPlayProfileRegistry;
 import dev.mugloar.backend.automation.profile.RandomWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
 import dev.mugloar.backend.automation.profile.Rot13ProbeWithHealingProfile;
@@ -15,11 +16,14 @@ import dev.mugloar.backend.automation.rules.SolveEstimatedRewardMission;
 import dev.mugloar.backend.automation.rules.SolveLeastSampledMission;
 import dev.mugloar.backend.game.board.BoardAd;
 import dev.mugloar.backend.game.board.BoardService.NoticeBoard;
+import dev.mugloar.backend.game.reputation.ReputationObservation;
+import dev.mugloar.backend.game.session.GameSession;
 import dev.mugloar.backend.game.session.GameStats;
 import dev.mugloar.backend.game.shop.ShopResponse;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -48,6 +52,76 @@ class AutoPlayProfileTest {
     };
     private final AutoPlayProfile baseline = RandomWithShopProfile.create(lastChoice);
     private final AutoPlayProfile healing = RandomWithHealingProfile.create(lastChoice);
+
+    @Test
+    void afterSolveRequiresAUniqueSuccessfulAttemptAndPreservesCurrentSelections() {
+        var profile = AutoPlayProfileRegistry.create("reputation-after-solve-v1", lastChoice);
+        var session = mock(GameSession.class);
+        var stats = new GameStats(1, 50, 2, 0, 0, 2);
+        when(session.getStats()).thenReturn(stats);
+        var state = new AutoPlayRunState();
+        state.confirmStart(session);
+        assertThat(profile.decide(state.context()).orElseThrow().action()).isEqualTo(new CaptureShop());
+
+        state.confirmSolve(session, true);
+        var board = board(List.of(ad("plain", Map.of())));
+        state.confirmBoardCapture(board);
+        var shop = shop("hpot", 50);
+        state.confirmShopCapture(shop);
+        assertThat(profile.decide(state.context()).orElseThrow().action()).isEqualTo(new InvestigateReputation());
+
+        var observation = observationAt(2);
+        state.confirmReputation(observation);
+        var next = state.context();
+        assertThat(next.latestReputation()).isSameAs(observation);
+        assertThat(next.stats()).isSameAs(stats);
+        assertThat(next.board()).isSameAs(board);
+        assertThat(next.shop().response()).isSameAs(shop);
+        assertThat(profile.decide(next).orElseThrow().action()).isEqualTo(new BuyItem(shop.shopSnapshotId(), "hpot"));
+
+        when(session.getStats()).thenReturn(new GameStats(0, 50, 2, 0, 0, 4));
+        state.confirmSolve(session, true);
+        assertThat(profile.decide(state.context()).orElseThrow().action()).isEqualTo(new CaptureBoard());
+    }
+
+    @Test
+    void intervalConsumesPendingSuccessOnlyOnceAtTheThreshold() {
+        var profile = AutoPlayProfileRegistry.create("reputation-after-solve-5-turn-min-v1", lastChoice);
+        var session = mock(GameSession.class);
+        var state = new AutoPlayRunState();
+        when(session.getStats()).thenReturn(new GameStats(3, 0, 2, 0, 0, 5));
+        state.confirmStart(session);
+        state.confirmSolve(session, false);
+        assertThat(profile.decide(state.context()).orElseThrow().action()).isEqualTo(new CaptureBoard());
+
+        when(session.getStats()).thenReturn(new GameStats(3, 0, 2, 0, 0, 6));
+        state.confirmSolve(session, true);
+        assertThat(profile.decide(state.context()).orElseThrow().action()).isEqualTo(new InvestigateReputation());
+        state.confirmReputation(observationAt(6));
+
+        when(session.getStats()).thenReturn(new GameStats(3, 0, 2, 0, 0, 10));
+        state.confirmSolve(session, true);
+        assertThat(profile.decide(state.context()).orElseThrow().action()).isEqualTo(new CaptureBoard());
+        when(session.getStats()).thenReturn(new GameStats(2, 0, 2, 0, 0, 11));
+        state.confirmSolve(session, false);
+        assertThat(profile.decide(state.context()).orElseThrow().action()).isEqualTo(new InvestigateReputation());
+        state.confirmReputation(observationAt(11));
+        assertThat(state.context().reputationMeasurementPending()).isFalse();
+        assertThat(profile.decide(state.context()).orElseThrow().action()).isEqualTo(new CaptureBoard());
+    }
+
+    private static ReputationObservation observationAt(int turn) {
+        return new ReputationObservation(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                4,
+                Instant.EPOCH,
+                turn,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO
+        );
+    }
 
     @Test
     void capturesUnknownOffersAtOneLifeAndAtLeastFiftyGold() {
@@ -228,7 +302,8 @@ class AutoPlayProfileTest {
                 7,
                 null,
                 null,
-                catalog
+                catalog,
+                false
         );
         assertThat(rule.propose(later).orElseThrow().action()).isEqualTo(expected);
     }
@@ -326,7 +401,17 @@ class AutoPlayProfileTest {
         var capturedShop = new ShopCapture(potionShop, 1);
         var oneLife = new GameStats(1, 50, 2, 0, 0, 1);
 
-        assertThat(profile.decide(new DecisionContext(oneLife, mixed, null, null, null, null, List.of()))
+        var noShop = new DecisionContext(
+                oneLife,
+                mixed,
+                null,
+                null,
+                null,
+                null,
+                List.of(),
+                false
+        );
+        assertThat(profile.decide(noShop)
                 .orElseThrow().action()).isEqualTo(new CaptureShop());
         var readyToBuy = new DecisionContext(
                 oneLife,
@@ -335,7 +420,8 @@ class AutoPlayProfileTest {
                 null,
                 null,
                 null,
-                List.of()
+                List.of(),
+                false
         );
         assertThat(profile.decide(readyToBuy).orElseThrow().action())
                 .isEqualTo(new BuyItem(potionShop.shopSnapshotId(), "hpot"));
@@ -417,7 +503,8 @@ class AutoPlayProfileTest {
                 null,
                 null,
                 null,
-                estimates
+                estimates,
+                false
         );
     }
 
@@ -441,7 +528,8 @@ class AutoPlayProfileTest {
                 null,
                 null,
                 null,
-                List.of()
+                List.of(),
+                false
         );
     }
 
@@ -460,7 +548,8 @@ class AutoPlayProfileTest {
                 null,
                 null,
                 purchase,
-                List.of()
+                List.of(),
+                false
         );
         return healing.decide(decisionContext).orElseThrow().action();
     }
