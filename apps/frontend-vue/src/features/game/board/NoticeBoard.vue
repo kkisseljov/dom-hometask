@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import type { BoardSnapshot } from '../gameApi';
 import BoardMessageCard from './BoardMessageCard.vue';
+import BoardSourceLabel from './BoardSourceLabel.vue';
 
 const props = defineProps<{ snapshot: BoardSnapshot | null; canSolve: boolean; busy: boolean }>();
 const emit = defineEmits<{ solve: [ adId: string ] }>();
@@ -92,6 +93,7 @@ function selectAd(adId: string) {
         <tr v-for="message in messages" :key="message.adId">
             <td class="message">
                 {{ message.message }}
+                <BoardSourceLabel :marker="message.encrypted" />
             </td>
             <td class="compact">
                 {{ message.reward }}

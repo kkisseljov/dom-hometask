@@ -71,6 +71,44 @@ export const nextBoardSnapshot = {
     snapshotId: '00000000-0000-4000-8000-000000000012',
 };
 
+export const base64SourceAd = { ...boardSnapshot.messages[0], encrypted: 1 } as const;
+export const rot13SourceAd = {
+    adId: 'rot13-ad',
+    message: 'Escort the glassmaker and a wagon of fragile supplies through the mountain pass',
+    reward: 18,
+    expiresIn: 6,
+    probability: 'Quite likely',
+    encrypted: 2,
+} as const;
+export const nullSourceAd = { ...boardSnapshot.messages[1], encrypted: null };
+export const omittedSourceAd = {
+    adId: 'ordinary-ad',
+    message: 'Deliver supplies to the valley',
+    reward: 4,
+    expiresIn: 3,
+    probability: 'A piece of cake',
+};
+export const unsupportedSourceAd = {
+    ...base64SourceAd,
+    adId: 'raw/marker+%2F',
+    encrypted: '1',
+};
+
+export const mixedSourceBoard = {
+    snapshotId: '00000000-0000-4000-8000-000000000016',
+    messages: [
+        base64SourceAd,
+        rot13SourceAd,
+        nullSourceAd,
+        omittedSourceAd,
+    ],
+} satisfies BoardSnapshot;
+
+export const unsupportedSourceBoard = {
+    snapshotId: '00000000-0000-4000-8000-000000000017',
+    messages: [ unsupportedSourceAd, rot13SourceAd ],
+};
+
 export const solvedAd = {
     ...startedSession,
     attemptId: '00000000-0000-4000-8000-000000000013',

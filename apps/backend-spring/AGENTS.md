@@ -26,6 +26,7 @@ Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, 
 
 - Document which service entry point opens the transaction, which helper acquires locks, and when the locks are released. For example, `UserProfileService.updateProfile` opens a write transaction and calls a helper whose Javadoc requires a caller transaction and specifies that the profile row stays locked through commit.
 - When a write calls an upstream API, document what happens to the archive and database if the call or commit fails. For example, an invalid upstream profile leaves no profile row. An exchange archived before a later database failure remains available for recovery. Use `noRollbackFor` only when the workflow must commit a specific failure record, and verify that record after the HTTP response.
+- When a JSON value determines classification or must be preserved, verify its type and precision through parsing and committed storage. For example, a device format marker of `1.000000000000000000000001` remains distinct from `1`, and the string `"1"` remains a string.
 
 ## Liquibase changelogs
 

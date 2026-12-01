@@ -2,8 +2,10 @@ package dev.mugloar.backend.automation;
 
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
 import dev.mugloar.backend.automation.profile.EstimatedRewardWithHealingProfile;
+import dev.mugloar.backend.automation.profile.LeastSampledWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
+import dev.mugloar.backend.automation.profile.Rot13ProbeWithHealingProfile;
 import dev.mugloar.backend.automation.rules.SolveRandomMission;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
@@ -28,6 +31,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -52,6 +56,17 @@ class AutoPlayPostgresTest {
             """;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String ESTIMATED_PROFILE = EstimatedRewardWithHealingProfile.KEY;
+    private static final String LEAST_SAMPLED_PROFILE = LeastSampledWithHealingProfile.KEY;
+    private static final String ROT13_PROFILE = Rot13ProbeWithHealingProfile.KEY;
+    private static final String ROT13_BOARD = """
+            [
+              {"adId":"plain-ad","message":"Plain","reward":10,"expiresIn":5},
+              {"adId":"ernql-nq","message":"Zvffvba","reward":15,"expiresIn":5,"encrypted":2.0},
+              {"adId":"cynva-nq","message":"Pbyyvfvba","reward":10,"expiresIn":5,"encrypted":2},
+              {"adId":"YmFzZTY0LWFk","message":"TWlzc2lvbg==","reward":10,"expiresIn":5,"encrypted":1},
+              {"adId":"text-marker","message":"Unsupported","reward":10,"expiresIn":5,"encrypted":"2"}
+            ]
+            """;
     private static final Duration FAST_DELAY = Duration.ofMillis(7);
     private static final ConcurrentLinkedQueue<Reply> REPLIES = new ConcurrentLinkedQueue<>();
     private static final List<String> REQUESTS = new CopyOnWriteArrayList<>();
@@ -501,9 +516,9 @@ class AutoPlayPostgresTest {
 
     @Test
     void cliRunsWithTheRealContextAndReportsNormalAndFailedStarts() throws Exception {
-        // A milestone reached at Start is retained when the fresh board has no eligible mission.
+        // A milestone reached at Start is retained when the board has only a normalized encoded ad.
         var replies = List.of(start(3, 0, 1_000, 0), board("""
-                [{"adId":"encoded","message":"Encoded","reward":15,"expiresIn":5,"encrypted":1}]
+                [{"adId":"ZW5jb2RlZA==","message":"RW5jb2RlZA==","reward":15,"expiresIn":5,"encrypted":1}]
                 """));
         prepare(replies);
         var output = new ByteArrayOutputStream();
@@ -540,6 +555,13 @@ class AutoPlayPostgresTest {
         UUID sessionId = UUID.fromString(normal.required("sessionId").asText());
         var saved = context.getBean(GameSessionRepository.class).findById(sessionId).orElseThrow();
         assertThat(saved.getStrategyVersion()).isEqualTo("random-with-shop-v2");
+        assertThat(jdbc().queryForMap("""
+                select ad_id, encoding_normalized, extra_fields ->> 'encrypted' as marker
+                from board_ad where snapshot_id = ?
+                """, saved.getCurrentBoardId()))
+                .containsEntry("ad_id", "encoded")
+                .containsEntry("encoding_normalized", true)
+                .containsEntry("marker", "1");
 
         // A rejected Start is a CLI failure and commits no session.
         long before = context.getBean(GameSessionRepository.class).count();
@@ -585,49 +607,138 @@ class AutoPlayPostgresTest {
             assertThat(runCli(output, ESTIMATED_PROFILE)).isZero();
             assertRequests(replies);
 
-            // Compare the committed attempts against the archive and the CLI's Solve attempt ID.
-            var summary = outputSummary(output);
-            assertThat(summary.required("stopReason").asText()).isEqualTo("NO_LIVES");
-            UUID id = UUID.fromString(summary.required("sessionId").asText());
-            var saved = context.getBean(GameSessionRepository.class).findById(id).orElseThrow();
-            assertThat(saved.getStrategyVersion()).isEqualTo(ESTIMATED_PROFILE);
-
-            var archived = archiveRequests(id);
-            assertThat(archived).hasSize(5);
-            UUID shopId = UUID.fromString(exchangeId(archived.get(1)));
-            UUID boardId = UUID.fromString(exchangeId(archived.get(3)));
-            assertThat(archived.get(2).required("snapshotId").asText()).isEqualTo(shopId.toString());
-            assertThat(archived.get(4).required("snapshotId").asText()).isEqualTo(boardId.toString());
-
-            assertThat(jdbc().queryForMap("""
-                    select o.snapshot_id, a.item_id, a.before_lives, a.shopping_success, a.exchange_id
-                    from purchase_attempt a join shop_offer o on a.offer_id = o.id
-                    where a.session_id = ?
-                    """, id))
-                    .containsEntry("snapshot_id", shopId)
-                    .containsEntry("item_id", "hpot")
-                    .containsEntry("before_lives", 1)
-                    .containsEntry("shopping_success", true)
-                    .containsEntry("exchange_id", UUID.fromString(exchangeId(archived.get(2))));
-            var lines = output.toString(UTF_8).lines().toList();
-            assertThat(lines).hasSize(6);
-            var solve = JSON.readTree(lines.get(4)).required("payload");
-            assertThat(solve.required("action").asText()).isEqualTo("SOLVE");
-            UUID attemptId = UUID.fromString(solve.required("attemptId").asText());
-            assertThat(jdbc().queryForMap("""
-                    select ad.snapshot_id, ad.ad_id, a.id, a.exchange_id, a.success
-                    from solve_attempt a join board_ad ad on a.board_ad_id = ad.id
-                    join board_snapshot b on b.id = ad.snapshot_id
-                    where b.session_id = ?
-                    """, id))
-                    .containsEntry("snapshot_id", boardId)
-                    .containsEntry("ad_id", "likely")
-                    .containsEntry("id", attemptId)
-                    .containsEntry("exchange_id", UUID.fromString(exchangeId(archived.get(4))))
-                    .containsEntry("success", false);
+            assertCommittedHealingAndSolve(output, ESTIMATED_PROFILE, "likely");
         } finally {
             jdbc().update("delete from mission_difficulty where label in ('Test likely', 'Test risky')");
         }
+    }
+
+    @Test
+    void leastSampledCliHealsThenSolvesTheLessSampledMission() throws Exception {
+        // The six-attempt label has the higher expected reward, and the two-attempt label has a measured zero.
+        jdbc().update("""
+                insert into mission_difficulty (
+                    label, success_count, failure_count, unknown_count, estimated_probability, calculated_at
+                ) values
+                    ('Popular', 4, 1, 1, 0.8, '2026-12-01T10:00:00Z'),
+                    ('Rare', 0, 1, 1, 0, '2026-12-01T10:00:00Z')
+                """);
+        try {
+            var replies = List.of(
+                    start(1, 50, 0, 0),
+                    shop(SHOP),
+                    buy(200, buyPayload(true, 2, 0, 1)),
+                    board("""
+                            [
+                              {"adId":"popular-ad","message":"Popular","reward":200,"expiresIn":5,
+                               "probability":"Popular"},
+                              {"adId":"rare-ad","message":"Rare","reward":10,"expiresIn":5,
+                               "probability":"Rare"}
+                            ]
+                            """),
+                    new Reply("POST /game/solve/rare-ad", 200, solvePayload(false, 0, 0, 0, 2))
+            );
+            prepare(replies);
+            var output = new ByteArrayOutputStream();
+
+            assertThat(runCli(output, LEAST_SAMPLED_PROFILE)).isZero();
+            assertRequests(replies);
+
+            assertCommittedHealingAndSolve(output, LEAST_SAMPLED_PROFILE, "rare-ad");
+        } finally {
+            jdbc().update("delete from mission_difficulty where label in ('Popular', 'Rare')");
+        }
+    }
+
+    @Test
+    void rot13CliDispatchesTheDecodedIdAndTheQueryLinksCommittedEvidence() throws Exception {
+        var replies = List.of(
+                start(2, 0, 0, 0),
+                board(ROT13_BOARD),
+                new Reply("POST /game/solve/ready-ad", 200, solvePayload(false, 0, 0, 0, 1))
+        );
+        prepare(replies);
+        var output = new ByteArrayOutputStream();
+
+        assertThat(runCli(output, ROT13_PROFILE)).isZero();
+        assertRequests(replies);
+        var summary = outputSummary(output);
+        assertThat(summary.required("stopReason").asText()).isEqualTo("NO_LIVES");
+        UUID sessionId = UUID.fromString(summary.required("sessionId").asText());
+
+        // Tie the decoded dispatch and its persisted selection to the archived board and Solve.
+        var archived = archiveRequests(sessionId);
+        assertThat(archived).hasSize(3);
+        var messages = archived.get(1);
+        var solve = archived.get(2);
+        UUID boardId = UUID.fromString(exchangeId(messages));
+        assertThat(solve.required("snapshotId").asText()).isEqualTo(boardId.toString());
+        var solveEvent = JSON.readTree(output.toString(UTF_8).lines().toList().get(2)).required("payload");
+        UUID attemptId = UUID.fromString(solveEvent.required("attemptId").asText());
+
+        UUID adId = jdbc().queryForObject("""
+                select id from board_ad where snapshot_id = ? and ad_id = 'ready-ad'
+                """, UUID.class, boardId);
+        assertThat(rot13Attempts(sessionId)).singleElement().satisfies(row -> assertThat(row)
+                .containsEntry("board_ad_id", adId)
+                .containsEntry("snapshot_id", boardId)
+                .containsEntry("attempt_id", attemptId)
+                .containsEntry("encoding_original_ad_id", "ernql-nq")
+                .containsEntry("decoded_ad_id", "ready-ad")
+                .containsEntry("messages_exchange_id", boardId)
+                .containsEntry("messages_exchange_order", messages.required("exchangeOrder").asLong())
+                .containsEntry("solve_exchange_id", UUID.fromString(exchangeId(solve)))
+                .containsEntry("solve_exchange_order", solve.required("exchangeOrder").asLong())
+                .containsEntry("http_status", 200)
+                .containsEntry("success", false)
+                .containsEntry("error_code", null)
+                .containsEntry("after_turn", 1)
+                .containsEntry("after_lives", 0));
+
+        // Seed attempts against excluded ads. Simulate an inconsistent normalized flag on the string marker.
+        assertThat(jdbc().update("""
+                update board_ad set encoding_normalized = true, encoding_original_ad_id = ad_id
+                where snapshot_id = ? and ad_id = 'text-marker'
+                """, boardId)).isEqualTo(1);
+        assertThat(jdbc().update("""
+                insert into solve_attempt (id, board_ad_id, exchange_id, exchange_order)
+                select gen_random_uuid(), id, gen_random_uuid(), 4 + row_number() over (order by ad_id)
+                from board_ad where snapshot_id = ? and ad_id in ('cynva-nq', 'base64-ad', 'text-marker')
+                """, boardId)).isEqualTo(3);
+        assertThat(rot13Attempts(sessionId)).singleElement()
+                .satisfies(row -> assertThat(row).containsEntry("attempt_id", attemptId));
+    }
+
+    @Test
+    void rot13QueryPreservesUnknownOutcomeAndFiltersTheProfile() throws Exception {
+        var replies = List.of(
+                start(2, 0, 0, 0),
+                board(ROT13_BOARD),
+                new Reply("POST /game/solve/ready-ad", 404, "{}")
+        );
+        prepare(replies);
+        var output = new ByteArrayOutputStream();
+        assertThat(runCli(output, ROT13_PROFILE)).isEqualTo(1);
+        assertRequests(replies);
+
+        // Read the committed unknown outcome, then exercise a fixture with no observed HTTP status.
+        var summary = outputSummary(output);
+        assertThat(summary.required("stopReason").asText()).isEqualTo("UNKNOWN_OUTCOME");
+        UUID sessionId = UUID.fromString(summary.required("sessionId").asText());
+        UUID attemptId = (UUID) rot13Attempts(sessionId).getFirst().get("attempt_id");
+        assertThat(rot13Attempts(sessionId)).singleElement().satisfies(row -> assertThat(row)
+                .containsEntry("http_status", 404)
+                .containsEntry("success", null)
+                .containsEntry("error_code", "UPSTREAM_NOT_FOUND"));
+        assertThat(jdbc().update("update solve_attempt set http_status = null where id = ?", attemptId)).isEqualTo(1);
+        assertThat(rot13Attempts(sessionId)).singleElement().satisfies(row -> assertThat(row)
+                .containsEntry("http_status", null)
+                .containsEntry("success", null));
+
+        // The same normalized attempt drops out when its session belongs to another profile.
+        assertThat(jdbc().update("update game_session set strategy_version = ? where id = ?",
+                RandomWithHealingProfile.KEY, sessionId)).isEqualTo(1);
+        assertThat(rot13Attempts(sessionId)).isEmpty();
     }
 
     @Test
@@ -655,7 +766,13 @@ class AutoPlayPostgresTest {
             var sessions = context.getBean(GameSessionRepository.class);
 
             // Without the catalog, each profile still commits Start and reports its confirmed state.
-            for (String key : List.of(ESTIMATED_PROFILE, RandomWithShopProfile.KEY, RandomWithHealingProfile.KEY)) {
+            for (String key : List.of(
+                    ESTIMATED_PROFILE,
+                    RandomWithShopProfile.KEY,
+                    RandomWithHealingProfile.KEY,
+                    LEAST_SAMPLED_PROFILE,
+                    ROT13_PROFILE
+            )) {
                 var replies = List.of(start(1, 50, 75, 4));
                 prepare(replies);
                 var output = new ByteArrayOutputStream();
@@ -692,6 +809,61 @@ class AutoPlayPostgresTest {
         } finally {
             jdbc().execute("alter table saved_mission_difficulty rename to mission_difficulty");
         }
+    }
+
+    private static void assertCommittedHealingAndSolve(
+            ByteArrayOutputStream output,
+            String profile,
+            String selectedAdId
+    ) throws Exception {
+        // Check how the run stopped and that the committed session identifies the profile.
+        var summary = outputSummary(output);
+        assertThat(summary.required("stopReason").asText()).isEqualTo("NO_LIVES");
+        UUID id = UUID.fromString(summary.required("sessionId").asText());
+        var saved = context.getBean(GameSessionRepository.class).findById(id).orElseThrow();
+        assertThat(saved.getStrategyVersion()).isEqualTo(profile);
+        assertThat(saved.getStats().getLives()).isZero();
+
+        // Link each archived mutation to the preceding capture and its exact saved selection.
+        var archived = archiveRequests(id);
+        assertThat(archived).hasSize(5);
+        UUID shopId = UUID.fromString(exchangeId(archived.get(1)));
+        UUID boardId = UUID.fromString(exchangeId(archived.get(3)));
+        assertThat(archived.get(2).required("snapshotId").asText()).isEqualTo(shopId.toString());
+        assertThat(archived.get(4).required("snapshotId").asText()).isEqualTo(boardId.toString());
+
+        assertThat(jdbc().queryForMap("""
+                select o.snapshot_id, a.item_id, a.before_lives, a.shopping_success, a.exchange_id
+                from purchase_attempt a join shop_offer o on a.offer_id = o.id
+                where a.session_id = ?
+                """, id))
+                .containsEntry("snapshot_id", shopId)
+                .containsEntry("item_id", "hpot")
+                .containsEntry("before_lives", 1)
+                .containsEntry("shopping_success", true)
+                .containsEntry("exchange_id", UUID.fromString(exchangeId(archived.get(2))));
+
+        // Verify restored lives at Buy and match the committed Solve attempt to the reported ID.
+        var lines = output.toString(UTF_8).lines().toList();
+        assertThat(lines).hasSize(6);
+        var buy = JSON.readTree(lines.get(2)).required("payload");
+        assertThat(buy.required("action").asText()).isEqualTo("BUY");
+        assertThat(buy.required("stats").required("lives").asInt()).isEqualTo(2);
+        var solve = JSON.readTree(lines.get(4)).required("payload");
+        assertThat(solve.required("action").asText()).isEqualTo("SOLVE");
+        UUID attemptId = UUID.fromString(solve.required("attemptId").asText());
+
+        assertThat(jdbc().queryForMap("""
+                select ad.snapshot_id, ad.ad_id, a.id, a.exchange_id, a.success
+                from solve_attempt a join board_ad ad on a.board_ad_id = ad.id
+                join board_snapshot b on b.id = ad.snapshot_id
+                where b.session_id = ?
+                """, id))
+                .containsEntry("snapshot_id", boardId)
+                .containsEntry("ad_id", selectedAdId)
+                .containsEntry("id", attemptId)
+                .containsEntry("exchange_id", UUID.fromString(exchangeId(archived.get(4))))
+                .containsEntry("success", false);
     }
 
     private static int runCli(ByteArrayOutputStream output, String profileKey) {
@@ -757,6 +929,26 @@ class AutoPlayPostgresTest {
 
     private static String exchangeId(JsonNode entry) {
         return entry.required("exchangeId").asText();
+    }
+
+    private static List<Map<String, Object>> rot13Attempts(UUID sessionId) throws Exception {
+        var sql = Files.readString(rot13QueryPath());
+        return jdbc().queryForList(sql).stream()
+                .filter(row -> sessionId.equals(row.get("session_id")))
+                .toList();
+    }
+
+    private static Path rot13QueryPath() throws IOException {
+        var fromModule = Path.of("sql", "verify-rot13-probe-attempts.sql");
+        var fromRoot = Path.of("apps", "backend-spring").resolve(fromModule);
+        for (var candidate : List.of(fromModule, fromRoot)) {
+            if (Files.isRegularFile(candidate)) {
+                return candidate;
+            }
+        }
+
+        throw new IOException("Missing ROT13 verification SQL. Checked %s and %s."
+                .formatted(fromModule.toAbsolutePath(), fromRoot.toAbsolutePath()));
     }
 
     private static JdbcTemplate jdbc() {

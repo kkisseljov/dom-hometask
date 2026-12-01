@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { BoardMessage } from '../gameApi';
+import BoardSourceLabel from './BoardSourceLabel.vue';
 
 defineProps<{ message: BoardMessage; canSolve: boolean; busy: boolean }>();
 const emit = defineEmits<{ solve: [ adId: string ] }>();
@@ -7,7 +8,10 @@ const emit = defineEmits<{ solve: [ adId: string ] }>();
 
 <template>
     <article>
-        <h3>{{ message.message }}</h3>
+        <h3>
+            {{ message.message }}
+            <BoardSourceLabel :marker="message.encrypted" />
+        </h3>
         <dl>
             <div>
                 <dt>Reward</dt>

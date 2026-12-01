@@ -29,10 +29,14 @@ public final class GameApiPayload {
 
     public static String id(JsonNode payload, String field) {
         String id = text(payload, field);
-        if (id.isBlank() || ".".equals(id) || "..".equals(id)) {
+        if (!isValidId(id)) {
             throw new IllegalArgumentException("Invalid upstream " + field);
         }
         return id;
+    }
+
+    public static boolean isValidId(String id) {
+        return !id.isBlank() && !".".equals(id) && !"..".equals(id) && id.indexOf(0) < 0;
     }
 
     public static String text(JsonNode payload, String field) {

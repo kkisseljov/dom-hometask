@@ -17,11 +17,11 @@ Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker runn
 .\mvnw.cmd clean test
 ```
 
-Expect 75 passing tests. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
+Expect 95 passing tests. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
-For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Leave database environment variables unset and run the JUnit configuration.
+For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Set the working directory to `apps/backend-spring` so the autoplay suite can read the verification SQL. Leave database environment variables unset and run the JUnit configuration.
 
-The [startup test](src/test/java/dev/mugloar/backend/persistence/LiquibaseChangelogPostgresTest.java) starts Spring twice against the same database. It checks the initially empty public schema and compares Liquibase history, including checksums, after restart. Expect Hibernate validation on both starts, eleven Liquibase changesets on startup, and zero on restart.
+The [startup test](src/test/java/dev/mugloar/backend/persistence/LiquibaseChangelogPostgresTest.java) starts Spring twice against the same database. It checks the initially empty public schema and compares Liquibase history, including checksums, after restart. Expect Hibernate validation on both starts, twelve Liquibase changesets on startup, and zero on restart.
 
 Each HTTP suite uses a unique schema and starts its own Spring application on an ephemeral loopback port. Gameplay uses a mocked upstream client and verifies committed state independently of HTTP requests. The reputation archive scenario delegates to a real client pointed at a loopback stub.
 
@@ -37,6 +37,24 @@ Run all five PostgreSQL HTTP suites with the selector below, or use one class na
 .\mvnw.cmd "-Dtest=SessionBoardPostgresTest,SolvePostgresTest,ShopPurchasePostgresTest,ReputationPostgresTest,GameActionContentionPostgresTest" test
 ```
 
+## Encoded board ad backfill
+
+Run the disposable PostgreSQL verification before scheduling backfill on the intended database. These suites test the archived Base64 and ROT13 fixtures, committed updates, skip reports, rerun safety, and rollback on a forced database write failure.
+
+```powershell
+.\mvnw.cmd "-Dtest=BoardAdDecoderTest,BoardAdBackfillPostgresTest,LiquibaseChangelogPostgresTest" test
+```
+
+For maintenance, stop gameplay and imports, confirm Spring is pointed at the intended PostgreSQL database, and run the [backfill command](src/main/java/dev/mugloar/backend/game/board/BoardAdBackfillCli.java) from `apps/backend-spring` with that database running.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--normalize-encoded-board-ads"
+```
+
+The command runs in a non-web context and reports counts after commit. Malformed, unsupported, or colliding encoded rows retain their stored fields. Each skip reports the local ad, session, and snapshot UUIDs, the Messages exchange UUID, and the reason. A write failure exits nonzero and rolls back the backfill. Run this command separately from autoplay, profile listing, and difficulty refresh.
+
+The saved local ad UUID and its Solve attempt links are retained. Solve History displays the updated ad ID and message, and the NDJSON archive retains the upstream response. Reload any board opened before maintenance after restarting gameplay. Run the difficulty refresh separately after the backfill commits.
+
 ## Mission difficulty catalog
 
 With PostgreSQL running, refresh the saved estimates from committed Solve attempts.
@@ -44,6 +62,8 @@ With PostgreSQL running, refresh the saved estimates from committed Solve attemp
 ```powershell
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--refresh-mission-difficulty"
 ```
+
+Refresh discovers nonblank labels on plain and successfully normalized ads, including labels with no attempts. Each outcome is attributed through the exact saved ad UUID and grouped by its stored label. Ads that remain encoded are excluded from discovery and counting. The estimate uses successes and failures, with unknown outcomes reported as a separate count.
 
 The command runs in a non-web context and reports the number of labels after the refresh commits. A failure exits nonzero. Run it separately from autoplay. The server exposes the saved catalog at `GET /api/v1/analytics/mission-difficulties` under the [mission difficulty HTTP contract](../../DOMAIN.md#mission-difficulty-http-contract). The GET reads the latest committed calculation. Before the first refresh, the seed counts are zero and estimates and timestamps are null.
 
@@ -88,6 +108,14 @@ Launch the estimated reward profile with the same database setup.
 
 This profile uses the same healing rule and ranks eligible unencoded ads by estimated probability times advertised reward. Exact ties are random. When no eligible ad has an estimate, the profile chooses randomly among all eligible ads.
 
+Launch the data-collection profile to gather outcomes for underrepresented difficulty labels.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=least-sampled-with-healing-v1"
+```
+
+This profile uses the same healing rule and favors eligible unencoded ads with the fewest saved attempts for their exact label. It totals successes, failures, and unknown outcomes and treats an unseen nonblank label as having zero attempts. It chooses randomly among tied ads or across all eligible ads when every eligible label is blank or missing. Counts stay fixed during a run. Refresh the catalog between sampling batches to incorporate new outcomes.
+
 For every profile, the runner reads the saved difficulty catalog once under the run lease after Start commits and before the first decision. An empty catalog allows play. A failed Start skips the read. If the read fails, the CLI exits with status 1 and reports `MISSION_DIFFICULTY_READ_FAILED`, the saved session ID, and the confirmed Start stats in the usual summary. Start is the only upstream call in that case.
 
 The CLI emits JSON action and summary lines alongside Spring and Maven logs. The summary reports the saved session ID when available, the stop reason, final confirmed stats, and the first confirmed turn at or above 1,000 points. Running out of lives or eligible missions exits successfully, including below 1,000. An execution failure exits nonzero. The Maven and IntelliJ launch instructions use the root `.game-exchanges` directory for both manual and automated sessions. The NDJSON `playMode` field identifies the mode.
@@ -97,6 +125,18 @@ The focused automation suites exercise the profile, the CLI, and the real gamepl
 ```powershell
 .\mvnw.cmd "-Dtest=AutoPlayProfileTest,AutoPlayCliTest,AutoPlayPostgresTest" test
 ```
+
+### ROT13 probe
+
+Launch the opt-in profile with the same database setup.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=rot13-probe-with-healing-v1"
+```
+
+Healing takes priority. The profile otherwise tries the first successfully normalized ROT13 ad on the current board and falls back to random unencoded missions while waiting for one.
+
+Run the [read-only PostgreSQL query](sql/verify-rot13-probe-attempts.sql) to find candidate attempts. In the repository root, open `.game-exchanges/<sessionId>.ndjson` and use the returned Messages and Solve exchange IDs to find the original ad, the actual dispatched path, and the upstream response body. A valid Solve response, including `success: false`, confirms that upstream accepted the ID. An HTTP status alone can be inconclusive. A null `success` means the game outcome is unknown.
 
 ## Manual gameplay API and service
 
@@ -109,6 +149,8 @@ Board capture and solve both lock the session row through commit. Buy, Solve, an
 The current-board changeset adds a nullable reference on `game_session`. Capturing a board sets it, including for an empty board. A dispatched solve clears it, including when the outcome is unknown. Existing sessions start with an unset reference and need a fresh board before solving. Historical snapshots stay available for attempt history.
 
 `BoardService.captureBoard` is the only service operation that calls Messages. A new snapshot uses the Messages exchange UUID as its local ID. The Solve archive entry uses that Messages exchange UUID as its `snapshotId`, including when the selected snapshot has an older, distinct local ID.
+
+Board capture applies the same normalization and snapshot collision rules as backfill. The board response gives the decoded ID, message and probability for successfully normalized ads. Each message includes the original JSON `encrypted` marker, with an explicit null for absent and null markers. Use the ID from the selected board for manual Solve. Unrecognized markers, malformed encodings and collisions leave the raw fields available. The [capture and Solve test](src/test/java/dev/mugloar/backend/game/board/BoardCaptureNormalizationPostgresTest.java) uses loopback upstream responses and checks the requests, archive, and committed rows.
 
 An `HTTP_STATUS` solve failure with status 404 interrupts the session with `UPSTREAM_NOT_FOUND`. Transport and outcome archive failures keep the session active and record `UPSTREAM_ERROR` with the observed status, including 404. A request archive failure leaves the current board available because the client stops before dispatch.
 

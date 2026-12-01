@@ -48,8 +48,10 @@ class LiquibaseChangelogPostgresTest {
             firstRun = changelog(context);
 
             assertThat(firstRun)
-                    .hasSize(11)
+                    .hasSize(12)
                     .allSatisfy(row -> assertThat(row.get("exectype")).isEqualTo("EXECUTED"));
+            assertThat(firstRun.getLast().get("id"))
+                    .isEqualTo("202612011100-01-game-history-track-board-ad-normalization");
         }
 
         // Restart against the same database and compare the Liquibase history.

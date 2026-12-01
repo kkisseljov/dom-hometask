@@ -34,9 +34,11 @@ public final class MugloarClient {
 
     private final URI baseUrl;
     private final HttpTransport transport;
+
     private final ObjectMapper json = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    private final ObjectReader reputationJson = json.reader()
+    private final ObjectReader exactNumberJson = json.reader()
         .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+
     private final GameExchangeArchive archive;
     private final Object[] sessionLocks = new Object[64];
 
@@ -216,6 +218,7 @@ public final class MugloarClient {
 
     private GameApiResult parse(Operation operation, GameApiExchangeMetadata exchange, HttpResponse response) {
         int status = response.httpStatus();
+
         if (status < 200 || status >= 300) {
             throw new GameApiException(
                 FailureKind.HTTP_STATUS,
@@ -224,13 +227,17 @@ public final class MugloarClient {
                 null
             );
         }
+
         try {
-            JsonNode payload = operation == Operation.INVESTIGATE_REPUTATION
-                ? reputationJson.readTree(response.body())
+            boolean needsExactNumbers = operation == Operation.INVESTIGATE_REPUTATION || operation == Operation.MESSAGES;
+            JsonNode payload = needsExactNumbers
+                ? exactNumberJson.readTree(response.body())
                 : json.readTree(response.body());
+
             if (operation == Operation.MESSAGES && payload != null && payload.isObject()) {
                 payload = payload.path("messages");
             }
+
             boolean expectsArray = operation == Operation.MESSAGES || operation == Operation.SHOP;
             if (payload == null || (expectsArray ? !payload.isArray() : !payload.isObject())) {
                 throw new GameApiException(
@@ -240,7 +247,9 @@ public final class MugloarClient {
                     null
                 );
             }
+
             return new GameApiResult(exchange, status, payload);
+
         } catch (JsonProcessingException e) {
             throw new GameApiException(
                 FailureKind.INVALID_RESPONSE,
@@ -255,6 +264,7 @@ public final class MugloarClient {
         if (id.isEmpty() || ".".equals(id) || "..".equals(id)) {
             throw new IllegalArgumentException("Invalid upstream path segment");
         }
+
         return URLEncoder.encode(id, UTF_8).replace("+", "%20");
     }
 }

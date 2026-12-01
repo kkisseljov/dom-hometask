@@ -22,4 +22,7 @@
     <include file="features/mission-difficulty/db.changelog-mission-difficulty-202612011000-create-and-seed-catalog.xml"
              relativeToChangelogFile="true"
     />
+    <include file="features/game-history/db.changelog-game-history-202612011100-track-board-ad-normalization.xml"
+             relativeToChangelogFile="true"
+    />
 </databaseChangeLog>

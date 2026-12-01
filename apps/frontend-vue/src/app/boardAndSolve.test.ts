@@ -2,10 +2,15 @@ import { flushPromises } from '@vue/test-utils';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    base64SourceAd,
     boardSnapshot,
     lostLastLife,
+    mixedSourceBoard,
     nextBoardSnapshot,
+    nullSourceAd,
+    omittedSourceAd,
     otherSession,
+    rot13SourceAd,
     savedSession,
     sessionClosed,
     sessionNotFound,
@@ -14,6 +19,8 @@ import {
     staleSelection,
     startedSession,
     unknownSolveOutcome,
+    unsupportedSourceAd,
+    unsupportedSourceBoard,
     upstreamError,
     upstreamNotFound,
 } from '../../test/fixtures/gameResponses';
@@ -46,6 +53,86 @@ describe('manual notice board and solves', () => {
         await wrapper.get('section[aria-labelledby=notice-board-heading] button').trigger('click');
         await vi.waitFor(() => wrapper.get('tbody button'));
     }
+
+    it('shows numeric source labels on cards and solves the marked ad as returned', async () => {
+        const phoneViewport = {
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        };
+        vi.stubGlobal('matchMedia', (query: string) => ({
+            ...phoneViewport,
+            matches: query === '(max-width: 40rem)',
+        }));
+        const requests: { pathname: string; body: unknown }[] = [];
+        const mixedSourceBoardHandler = http.get(boardUrl, () => HttpResponse.json(mixedSourceBoard));
+        const markedSolveHandler = http.post(solveUrl, async ({ request }) => {
+            requests.push({ pathname: new URL(request.url).pathname, body: await request.json() });
+            return HttpResponse.json(solvedAd);
+        });
+        server.use(mixedSourceBoardHandler, markedSolveHandler);
+
+        try {
+            // Open a saved game and explicitly load the mixed board in the card view.
+            const { wrapper } = await openActiveGame();
+            expect(wrapper.text()).toContain('Board not loaded.');
+            await wrapper.get('section[aria-labelledby=notice-board-heading] button').trigger('click');
+            await vi.waitFor(() => expect(wrapper.findAll('article')).toHaveLength(4));
+
+            // The marker follows its ad and Spring's displayed fields are preserved.
+            const [ base64Card, rot13Card, nullCard, omittedCard ] = wrapper.findAll('article');
+            expect(base64Card.get('h3').text()).toBe(base64SourceAd.message + ' Base64 source');
+            expect(rot13Card.get('h3').text()).toBe(rot13SourceAd.message + ' ROT13 source');
+            expect(nullCard.get('h3').text()).toBe(nullSourceAd.message);
+            expect(omittedCard.get('h3').text()).toBe(omittedSourceAd.message);
+            for (const [ card, ad ] of [ [ base64Card, base64SourceAd ], [ rot13Card, rot13SourceAd ] ] as const) {
+                const displayedDetails = card.findAll('dd').map((detail) => detail.text());
+                const expectedDetails = [ String(ad.reward), ad.expiresIn + ' turns', ad.probability ];
+                expect(displayedDetails).toEqual(expectedDetails);
+            }
+
+            // Solve posts the returned ID as one path segment and clears the board.
+            await base64Card.get('button').trigger('click');
+            await vi.waitFor(() => expect(wrapper.get('[role="status"]').text()).toContain(solvedAd.message));
+            const expectedRequest = {
+                pathname: new URL(savedUrl).pathname + '/solve/' + encodeURIComponent(base64SourceAd.adId),
+                body: { snapshotId: mixedSourceBoard.snapshotId },
+            };
+            expect(requests).toEqual([ expectedRequest ]);
+            expect(wrapper.find('article').exists()).toBe(false);
+            expect(wrapper.text()).toContain('Board not loaded.');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('keeps an unsupported source marker row usable alongside a supported marker', async () => {
+        const requests: { pathname: string; body: unknown }[] = [];
+        const unsupportedSourceBoardHandler = http.get(boardUrl, () => HttpResponse.json(unsupportedSourceBoard));
+        const unsupportedSourceSolveHandler = http.post(solveUrl, async ({ request }) => {
+            requests.push({ pathname: new URL(request.url).pathname, body: await request.json() });
+            return HttpResponse.json(solvedAd);
+        });
+        server.use(unsupportedSourceBoardHandler, unsupportedSourceSolveHandler);
+
+        // The unsupported wire value leaves the row ordinary and carries no label.
+        const { wrapper } = await openActiveGame();
+        await loadAds(wrapper);
+        const rows = wrapper.findAll('tbody tr');
+        expect(rows).toHaveLength(2);
+        const [ unsupportedRow, supportedRow ] = rows;
+        expect(unsupportedRow.get('.message').text()).toBe(unsupportedSourceAd.message);
+        expect(supportedRow.get('.message').text()).toBe(rot13SourceAd.message + ' ROT13 source');
+
+        // Solve uses the original selection and displays the regular feedback.
+        await unsupportedRow.get('button').trigger('click');
+        await vi.waitFor(() => expect(wrapper.get('[role="status"]').text()).toContain(solvedAd.message));
+        const expectedRequest = {
+            pathname: new URL(savedUrl).pathname + '/solve/' + encodeURIComponent(unsupportedSourceAd.adId),
+            body: { snapshotId: unsupportedSourceBoard.snapshotId },
+        };
+        expect(requests).toEqual([ expectedRequest ]);
+        expect(wrapper.find('tbody tr').exists()).toBe(false);
+    });
 
     it('loads only on demand and submits the selected snapshot and encoded ad ID once', async () => {
         const solveGate = Promise.withResolvers<void>();

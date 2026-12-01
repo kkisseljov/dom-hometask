@@ -156,6 +156,9 @@ Capture the request before dispatch and append the matching response or transpor
 - In the November 28 captures beginning `3401` and `aeca`, consecutive successful Messages responses retained unspent ads by `adId`. Removed ads had either been submitted to Solve or had one turn remaining in the preceding snapshot. In `aeca`, the board remained unchanged after a rejected Solve with HTTP 400. These are observations from two games.
 - Across 21 adjacent board comparisons in `aeca76fc`, 20 removed ads had a Solve response with HTTP 200 and the other 15 had `expiresIn: 1` on the preceding board. The difficulty label stayed the same for every retained ad in this capture.
 - The `aeca76fc` capture contains five distinct ads with `encrypted: 1`. Base64 decoding produced readable `adId`, `message`, and `probability` values. Exchange 41 sent the encoded ID and received HTTP 400. The board at exchange 42 matched exchange 40, including the expiration counts. Rewards and expiration arrived as numbers. Verification of the accepted ID format and support for encoded ads are deferred to a later slice.
+- An S3-06 read-only query on 561 nonempty saved boards found marker `1` on 59 of 148 boards at last known turns 10–24 and 52 of 98 at turns 25–49. Marker `2` appeared on 17 of 98 boards at turns 25–49. Neither marker appeared on the 190 boards at turns 0–9 or the 125 at turn 50 or later. First captured appearances per session were at turns 16–19 for marker `1` across 11 sessions and 26–28 for marker `2` across seven. Both markers were observed at dragon level 0. Only one session per marker had an earlier saved reputation observation, with `underworld` at zero in both comparisons. Saved turns can lag after investigation, and successive boards can repeat ads. These observations support testing a turn association. They do not establish the upstream trigger.
+- A read-only archive scan decoded the message and difficulty for 216 distinct encoded IDs, deduplicated by marker and raw ID. The 193 Base64 ads with marker `1` began with `Infiltrate` (98) or `Investigate` (95). Their most frequent difficulty label was `Suicide mission` (80). All 23 ROT13 ads with marker `2` began with `Kill`. Their labels were `Suicide mission` (13), `Impossible` (9), and `Playing with fire` (1). These counts describe advertised missions and difficulty labels. Decode and Solve acceptance are verified separately.
+- Live ROT13 Solve acceptance was confirmed in `5459dc47-9675-47e6-bc55-d2e66471bb12`. Messages exchange 56 contained `YPGv7yQW` with marker `2`. Solve exchange 57 referenced that snapshot, submitted decoded ID `LCTi7lDJ`, and returned HTTP 200 with `success: false`, one life, and turn 30.
 - Both completed captures returned HTTP 410 with `{"status":"Game Over"}` from Messages shortly after a Solve reported zero lives. In `aeca76fc`, exchanges 45 and 46 show these responses about 2.5 seconds apart. The same Messages request in `3401` returned HTTP 404 about 23 minutes later. In `d2`, Start succeeded and the first Messages request returned HTTP 404 about 64 minutes later.
 
 | Data | Examples |
@@ -174,6 +177,7 @@ Retain the observed zero-lives result separately from the lifecycle transition u
 ## Proposed analytics views
 
 - S3-03 uses a `mission_difficulty` catalog keyed by the exact upstream label and seeded with known labels. Keep the raw upstream `probability` on each ad snapshot. An explicit CLI refresh discovers new nonblank labels on unencoded ads, including ads with no attempts, and recomputes the whole catalog in one transaction. Count committed manual and automated Solve attempts against the exact saved ad. The estimate is successes divided by successes plus failures. Count unknown outcomes separately. A zero denominator yields a null estimate. Use one calculation time per refresh. These estimates summarize observed play and may vary with mission type, level, and purchases.
+- S3-06 extends discovery and outcome aggregation to successfully normalized ads with a nonblank stored difficulty label. Use their decoded labels and the exact local ad references on their Solve attempts. Exclude ads that remain encoded, even when their stored labels match catalog entries.
 
 ### Mission difficulty HTTP contract
 
@@ -259,6 +263,10 @@ The initial lifecycle statuses are `ACTIVE` and `INTERRUPTED`, with `UPSTREAM_NO
 
 The wrapper adds the snapshot ID to the upstream list. `reward` is numeric. `probability` is the upstream label or `null` when missing. An empty board returns `messages: []` with a snapshot ID. The most recent successful board fetch is the current snapshot. Serve this response with `Cache-Control: no-store`.
 
+Starting with S3-06, each message includes an explicit `encrypted` source marker. Missing and JSON-null markers are returned as `null`. Preserve the original JSON value for other markers, including unsupported values. For a successfully normalized ad, return the decoded `adId`, `message`, and `probability`. For ads left as received, return their original fields and keep the existing manual Solve behavior. The marker identifies the source format independently of whether normalization succeeded. Manual Solve uses the ID returned by the current board.
+
+The explicit S3-06 backfill normalizes `board_ad` in place and records successful normalization in `encoding_normalized`. Preserve local IDs, attempt references, and the original NDJSON. Reserve original IDs within each snapshot and leave a row as received if its decoded ID conflicts with another original ID or multiple candidates have the same decoded ID. Solve History reads the normalized ID and message from the linked ad. Run backfill with gameplay and imports stopped, and reload any board opened before backfill.
+
 An explicit board GET may call upstream for an `ACTIVE` session at zero lives to support the zero-lives experiment. `HEAD /messages` returns `405 Method Not Allowed` with `Allow: GET` and performs no board capture.
 
 ```json
@@ -270,7 +278,8 @@ An explicit board GET may call upstream for an `ACTIVE` session at zero lives to
       "message": "Help a neighbor settle a dispute over a pot",
       "reward": 9,
       "expiresIn": 7,
-      "probability": "Walk in the park"
+      "probability": "Walk in the park",
+      "encrypted": null
     }
   ]
 }

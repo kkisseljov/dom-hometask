@@ -18,15 +18,18 @@ public record BoardResponse(UUID snapshotId, List<BoardMessage> messages) {
             String message,
             int reward,
             int expiresIn,
-            String probability
+            String probability,
+            Object encrypted
     ) {
         static BoardMessage from(BoardAd ad) {
+            var extraFields = ad.getExtraFields();
             return new BoardMessage(
                     ad.getAdId(),
                     ad.getMessage(),
                     ad.getReward(),
                     ad.getExpiresIn(),
-                    ad.getDifficultyLabel()
+                    ad.getDifficultyLabel(),
+                    extraFields == null ? null : extraFields.get("encrypted")
             );
         }
     }

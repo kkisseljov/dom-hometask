@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mugloar.backend.BackendApplication;
+import dev.mugloar.backend.game.board.BoardAdBackfillCli;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
@@ -45,6 +46,8 @@ class MissionDifficultyPostgresTest {
             "Walk in the park"
     );
     private static final String RAW_LABEL = "  new?!  ";
+    private static final String DECODED_WITH_ATTEMPTS = "Decoded with attempts";
+    private static final String DECODED_WITHOUT_ATTEMPTS = "Decoded only";
 
     @Test
     void refreshesCommittedAttemptsAndServesOnlyTheSavedCatalog() throws Exception {
@@ -61,15 +64,11 @@ class MissionDifficultyPostgresTest {
                     "--server.port=0",
                     "--game.api.base-url=http://127.0.0.1:1"
             );
-            var cliArgs = new ArrayList<>(springArgs);
-            cliArgs.add("--refresh-mission-difficulty");
-            String[] refresh = cliArgs.toArray(String[]::new);
-
             try (var context = new SpringApplicationBuilder(BackendApplication.class)
                     .run(springArgs.toArray(String[]::new))
             ) {
                 int port = ((WebServerApplicationContext) context).getWebServer().getPort();
-                verifyCatalog(database, refresh, port);
+                verifyCatalog(database, springArgs, port);
             }
         }
     }
@@ -83,7 +82,7 @@ class MissionDifficultyPostgresTest {
         })).isEqualTo(2);
     }
 
-    private void verifyCatalog(JdbcTemplate database, String[] refresh, int port) throws Exception {
+    private void verifyCatalog(JdbcTemplate database, List<String> springArgs, int port) throws Exception {
         // Check the migration seeds and their initial HTTP representation.
         var seeds = savedCatalog(database);
         assertThat(seeds).extracting(row -> row.get("label")).containsExactlyElementsOf(SEEDS);
@@ -95,6 +94,8 @@ class MissionDifficultyPostgresTest {
 
         // Commit source fixtures with the same upstream ID in distinct snapshots.
         UUID gamble = insertSources(database);
+        backfillEncodedSources(database, commandArgs(springArgs, "--normalize-encoded-board-ads"));
+        String[] refresh = commandArgs(springArgs, "--refresh-mission-difficulty");
         assertThat(MissionDifficultyCli.execute(refresh)).isZero();
         var first = savedCatalog(database);
         assertThat(first).extracting(row -> row.get("label")).containsExactlyElementsOf(expectedLabels());
@@ -103,6 +104,8 @@ class MissionDifficultyPostgresTest {
         assertCounts(first, "Unknown only", 0, 0, 1);
         assertCounts(first, RAW_LABEL, 0, 0, 0);
         assertCounts(first, "Walk in the park", 0, 0, 0);
+        assertCounts(first, DECODED_WITH_ATTEMPTS, 1, 1, 1);
+        assertCounts(first, DECODED_WITHOUT_ATTEMPTS, 0, 0, 0);
         assertSharedTime(first);
         assertHttpCatalog(port, first);
 
@@ -149,6 +152,8 @@ class MissionDifficultyPostgresTest {
 
     private List<String> expectedLabels() {
         var labels = new ArrayList<>(SEEDS);
+        labels.add(DECODED_WITH_ATTEMPTS);
+        labels.add(DECODED_WITHOUT_ATTEMPTS);
         labels.add(RAW_LABEL);
         labels.add("Unknown only");
         return labels.stream().sorted().toList();
@@ -176,6 +181,82 @@ class MissionDifficultyPostgresTest {
         return gamble;
     }
 
+    private void backfillEncodedSources(JdbcTemplate database, String[] normalize) {
+        // Commit three outcomes on the raw Base64 ad before any normalization.
+        UUID automated = addSession(database, "AUTOMATED");
+        UUID encodedWithAttempts = addAd(
+                database,
+                automated,
+                "cmV1c2VkLWFkLWlk",
+                "VGFzaw==",
+                "RGVjb2RlZCB3aXRoIGF0dGVtcHRz",
+                "{\"encrypted\":1}"
+        );
+        addAttempt(database, encodedWithAttempts, true);
+        addAttempt(database, encodedWithAttempts, false);
+        addAttempt(database, encodedWithAttempts, null);
+        var historicalAttempts = attemptsFor(database, encodedWithAttempts);
+        assertThat(historicalAttempts).hasSize(3);
+
+        // Use the same decoded ID across snapshots, including a raw row that shares the eventual label.
+        UUID rawSameLabel = addAd(database, automated, DECODED_WITH_ATTEMPTS, "{\"encrypted\":1}");
+        addAttempt(database, rawSameLabel, true);
+        UUID encodedWithoutAttempts = addAd(
+                database,
+                automated,
+                "erhfrq-nq-vq",
+                "Gnfx",
+                "Qrpbqrq bayl",
+                "{\"encrypted\":2}"
+        );
+        UUID encodedBlankLabel = addAd(
+                database,
+                automated,
+                "erhfrq-nq-vq",
+                "Gnfx",
+                " \t\n\u00a0\u2003",
+                "{\"encrypted\":2}"
+        );
+
+        // Verify the transformed source rows and the exact historical attempt references after commit.
+        assertThat(BoardAdBackfillCli.execute(normalize)).isZero();
+        assertThat(savedAd(database, encodedWithAttempts))
+                .containsEntry("ad_id", "reused-ad-id")
+                .containsEntry("difficulty_label", DECODED_WITH_ATTEMPTS)
+                .containsEntry("encoding_normalized", true);
+        assertThat(attemptsFor(database, encodedWithAttempts)).isEqualTo(historicalAttempts);
+        assertThat(savedAd(database, rawSameLabel))
+                .containsEntry("ad_id", "reused-ad-id")
+                .containsEntry("difficulty_label", DECODED_WITH_ATTEMPTS)
+                .containsEntry("encoding_normalized", false);
+        assertThat(savedAd(database, encodedWithoutAttempts))
+                .containsEntry("ad_id", "reused-ad-id")
+                .containsEntry("difficulty_label", DECODED_WITHOUT_ATTEMPTS)
+                .containsEntry("encoding_normalized", true);
+        assertThat(attemptsFor(database, encodedWithoutAttempts)).isEmpty();
+        assertThat(savedAd(database, encodedBlankLabel))
+                .containsEntry("difficulty_label", " \t\n\u00a0\u2003")
+                .containsEntry("encoding_normalized", true);
+    }
+
+    private Map<String, Object> savedAd(JdbcTemplate database, UUID id) {
+        return database.queryForMap("""
+                select ad_id, difficulty_label, encoding_normalized from board_ad where id = ?
+                """, id);
+    }
+
+    private List<Map<String, Object>> attemptsFor(JdbcTemplate database, UUID id) {
+        return database.queryForList("""
+                select * from solve_attempt where board_ad_id = ? order by id
+                """, id);
+    }
+
+    private static String[] commandArgs(List<String> springArgs, String flag) {
+        var args = new ArrayList<>(springArgs);
+        args.add(flag);
+        return args.toArray(String[]::new);
+    }
+
     private UUID addSession(JdbcTemplate database, String mode) {
         UUID id = UUID.randomUUID();
         database.update("insert into game_session (id, play_mode, status) values (?, ?, 'ACTIVE')", id, mode);
@@ -183,6 +264,24 @@ class MissionDifficultyPostgresTest {
     }
 
     private UUID addAd(JdbcTemplate database, UUID session, String label, String fields) {
+        return addAd(
+                database,
+                session,
+                "reused-ad-id",
+                "Task",
+                label,
+                fields
+        );
+    }
+
+    private UUID addAd(
+            JdbcTemplate database,
+            UUID session,
+            String adId,
+            String message,
+            String label,
+            String fields
+    ) {
         UUID snapshot = UUID.randomUUID();
         database.update("""
                 insert into board_snapshot (id, session_id, captured_at, exchange_id)
@@ -196,10 +295,12 @@ class MissionDifficultyPostgresTest {
         UUID id = UUID.randomUUID();
         database.update("""
                 insert into board_ad (id, snapshot_id, ad_id, message, reward, expires_in, difficulty_label, extra_fields)
-                values (?, ?, 'reused-ad-id', 'Task', 10, 5, ?, cast(? as jsonb))
+                values (?, ?, ?, ?, 10, 5, ?, cast(? as jsonb))
                 """,
                 id,
                 snapshot,
+                adId,
+                message,
                 label,
                 fields
         );

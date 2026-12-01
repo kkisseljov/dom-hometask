@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.31.xsd"
+>
+
+    <changeSet id="202612011100-01-game-history-track-board-ad-normalization" author="codex">
+        <addColumn tableName="board_ad">
+            <column name="encoding_normalized" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="encoding_original_ad_id" type="TEXT"/>
+        </addColumn>
+    </changeSet>
+</databaseChangeLog>

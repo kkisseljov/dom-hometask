@@ -30,7 +30,7 @@ class SessionBoardPostgresTest extends GameHttpTestSupport {
         assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
         assertJson(response, 200, """
                 {"snapshotId":"%s","messages":[{"adId":"%s","message":"First ad","reward":9,
-                  "expiresIn":7,"probability":null}]}
+                  "expiresIn":7,"probability":null,"encrypted":null}]}
                 """.formatted(first, AD));
         assertThat(snapshots.findCurrent(id).orElseThrow().getId()).isEqualTo(first);
 

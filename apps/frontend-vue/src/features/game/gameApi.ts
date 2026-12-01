@@ -10,18 +10,23 @@ export interface GameSession {
     turn: number;
 }
 
+export type BoardSourceMarker = 1 | 2;
+
 export interface BoardMessage {
     adId: string;
     message: string;
     reward: number;
     expiresIn: number;
     probability: string | null;
+    encrypted?: BoardSourceMarker | null;
 }
 
 export interface BoardSnapshot {
     snapshotId: string;
     messages: BoardMessage[];
 }
+
+type BoardMessageResponse = Omit<BoardMessage, 'encrypted'> & { encrypted?: unknown };
 
 export interface SolveResult extends GameSession {
     attemptId: string;
@@ -175,7 +180,11 @@ export async function fetchBoard(sessionId: string, signal: AbortSignal): Promis
         throw new Error('Spring returned an invalid notice board.');
     }
 
-    return body;
+    const messages = body.messages.map((message: BoardMessageResponse) => ({
+        ...message,
+        encrypted: message.encrypted === 1 || message.encrypted === 2 ? message.encrypted : null,
+    }));
+    return { snapshotId: body.snapshotId, messages };
 }
 
 export async function solveAd(

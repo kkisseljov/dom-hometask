@@ -12,7 +12,9 @@ public final class AutoPlayProfileRegistry {
     private static final List<ProfileEntry> PROFILES = List.of(
             new ProfileEntry(RandomWithShopProfile.KEY, RandomWithShopProfile::create),
             new ProfileEntry(RandomWithHealingProfile.KEY, RandomWithHealingProfile::create),
-            new ProfileEntry(EstimatedRewardWithHealingProfile.KEY, EstimatedRewardWithHealingProfile::create)
+            new ProfileEntry(EstimatedRewardWithHealingProfile.KEY, EstimatedRewardWithHealingProfile::create),
+            new ProfileEntry(LeastSampledWithHealingProfile.KEY, LeastSampledWithHealingProfile::create),
+            new ProfileEntry(Rot13ProbeWithHealingProfile.KEY, Rot13ProbeWithHealingProfile::create)
     );
 
     private AutoPlayProfileRegistry() {

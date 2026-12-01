@@ -10,7 +10,9 @@ import dev.mugloar.backend.automation.decision.DecisionRule;
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
 import dev.mugloar.backend.automation.profile.RandomWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
+import dev.mugloar.backend.automation.profile.Rot13ProbeWithHealingProfile;
 import dev.mugloar.backend.automation.rules.SolveEstimatedRewardMission;
+import dev.mugloar.backend.automation.rules.SolveLeastSampledMission;
 import dev.mugloar.backend.game.board.BoardAd;
 import dev.mugloar.backend.game.board.BoardService.NoticeBoard;
 import dev.mugloar.backend.game.session.GameStats;
@@ -28,6 +30,8 @@ import java.util.random.RandomGenerator;
 
 import static dev.mugloar.backend.automation.decision.AutoPlayAction.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class AutoPlayProfileTest {
 
@@ -166,19 +170,7 @@ class AutoPlayProfileTest {
         ));
 
         for (int index : List.of(0, 1)) {
-            var random = new RandomGenerator() {
-                @Override
-                public long nextLong() {
-                    throw new AssertionError("Expected a bounded choice");
-                }
-
-                @Override
-                public int nextInt(int bound) {
-                    assertThat(bound).isEqualTo(2);
-                    return index;
-                }
-            };
-            var rule = new SolveEstimatedRewardMission(random);
+            var rule = new SolveEstimatedRewardMission(choice(index, 2));
             assertThat(rule.propose(estimatedContext(captured, estimates)).orElseThrow().action())
                     .isEqualTo(new SolveMission(captured.snapshotId(), index == 0 ? "first" : "last"));
         }
@@ -213,6 +205,184 @@ class AutoPlayProfileTest {
                 .isEqualTo(new CaptureBoard());
         assertThat(rule.propose(estimatedContext(board(List.of()), List.of()))).isEmpty();
         assertThat(rule.propose(estimatedContext(board(List.of(encoded)), List.of()))).isEmpty();
+    }
+
+    @Test
+    void ranksByAllSavedOutcomesAcrossConfirmedProgress() {
+        var catalog = List.of(
+                new MissionDifficulty("Popular", 1, 0, 2, BigDecimal.ONE, null),
+                estimate("Rare", "0", 0, 2)
+        );
+        var captured = board(List.of(ad("rare", "Rare", 10), ad("popular", "Popular", 200)));
+        var rule = new SolveLeastSampledMission(choice(0, 1));
+        var expected = new SolveMission(captured.snapshotId(), "rare");
+
+        // Unknowns make Popular more sampled despite its lower known count and higher expected reward.
+        assertThat(rule.propose(estimatedContext(captured, catalog)).orElseThrow().action()).isEqualTo(expected);
+
+        // New confirmed stats do not change the saved counts used for arbitration.
+        var later = new DecisionContext(
+                new GameStats(2, 20, 3, 10, 10, 8),
+                captured,
+                null,
+                7,
+                null,
+                null,
+                catalog
+        );
+        assertThat(rule.propose(later).orElseThrow().action()).isEqualTo(expected);
+    }
+
+    @Test
+    void ranksUnseenExactLabelsAtZeroAndIgnoresUnlabeledAds() {
+        var catalog = List.of(estimate("Gamble!", "0", 0, 1));
+        var unseen = List.of("gamble!", "Gamble", " Gamble! ");
+        var captured = board(List.of(
+                ad("known", "Gamble!", 1),
+                ad("gamble!", unseen.get(0), 1),
+                ad("Gamble", unseen.get(1), 1),
+                ad(" Gamble! ", unseen.get(2), 1),
+                ad("null-label", null, 100),
+                ad("unicode-blank", " \u00a0\u0085\u202f", 100)
+        ));
+
+        for (int index = 0; index < unseen.size(); index++) {
+            var rule = new SolveLeastSampledMission(choice(index, unseen.size()));
+            assertThat(rule.propose(estimatedContext(captured, catalog)).orElseThrow().action())
+                    .isEqualTo(new SolveMission(captured.snapshotId(), unseen.get(index)));
+        }
+    }
+
+    @Test
+    void drawsFromEachTiedAdEvenWhenSeveralShareOneLabel() {
+        var catalog = List.of(
+                new MissionDifficulty("First", 0, 0, 2, null, null),
+                estimate("Second", "1", 2, 0),
+                estimate("More", "1", 1L << 32, 0)
+        );
+        var tiedIds = List.of("first", "second", "third");
+        var captured = board(List.of(
+                ad("first", "First", 1),
+                ad("more", "More", 100),
+                ad("second", "Second", 10),
+                ad("third", "First", 20)
+        ));
+
+        for (int index = 0; index < tiedIds.size(); index++) {
+            var rule = new SolveLeastSampledMission(choice(index, tiedIds.size()));
+            assertThat(rule.propose(estimatedContext(captured, catalog)).orElseThrow().action())
+                    .isEqualTo(new SolveMission(captured.snapshotId(), tiedIds.get(index)));
+        }
+    }
+
+    @Test
+    void fallsBackAcrossUnlabeledEligibleAdsAndPreservesBoardHandling() {
+        var encoded = ad("encoded-low-count", Map.of("encrypted", 1));
+        var captured = board(List.of(ad("no-label", null, 1), ad("blank-label", " \u00a0 ", 1), encoded));
+        var rule = new SolveLeastSampledMission(choice(1, 2));
+
+        assertThat(rule.propose(estimatedContext(captured, List.of())).orElseThrow().action())
+                .isEqualTo(new SolveMission(captured.snapshotId(), "blank-label"));
+        assertThat(rule.propose(estimatedContext(null, List.of())).orElseThrow().action())
+                .isEqualTo(new CaptureBoard());
+        assertThat(rule.propose(estimatedContext(board(List.of()), List.of()))).isEmpty();
+        assertThat(rule.propose(estimatedContext(board(List.of(encoded)), List.of()))).isEmpty();
+    }
+
+    @Test
+    void treatsEachNonblankLabelAsUnsampledWithAnEmptyCatalog() {
+        var captured = board(List.of(
+                ad("first", "First", 1),
+                ad("second", "Second", 2),
+                ad("blank-label", "", 100)
+        ));
+        var rule = new SolveLeastSampledMission(choice(1, 2));
+
+        assertThat(rule.propose(estimatedContext(captured, List.of())).orElseThrow().action())
+                .isEqualTo(new SolveMission(captured.snapshotId(), "second"));
+    }
+
+    @Test
+    void probesTheFirstNormalizedNumericRot13AdOnTheCurrentBoard() {
+        var profile = Rot13ProbeWithHealingProfile.create(choice(0, 1));
+        var mixed = board(List.of(
+                ad("plain", null),
+                normalizedAd("string-marker", "2"),
+                normalizedAd("near-marker", new BigDecimal("2.00000000000000000001")),
+                normalizedAd("base64", 1),
+                normalizedAd("first-decoded", new BigDecimal("2.0")),
+                normalizedAd("second-decoded", 2)
+        ));
+
+        assertThat(profile.decide(context(0, 0, mixed, null)).orElseThrow().action())
+                .isEqualTo(new SolveMission(mixed.snapshotId(), "first-decoded"));
+    }
+
+    @Test
+    void healingPreemptsTheProbeAndAnInvalidatedBoardNeedsCapture() {
+        var profile = Rot13ProbeWithHealingProfile.create(lastChoice);
+        var mixed = board(List.of(ad("plain", null), normalizedAd("decoded", 2)));
+        var potionShop = shop("hpot", 50);
+        var capturedShop = new ShopCapture(potionShop, 1);
+        var oneLife = new GameStats(1, 50, 2, 0, 0, 1);
+
+        assertThat(profile.decide(new DecisionContext(oneLife, mixed, null, null, null, null, List.of()))
+                .orElseThrow().action()).isEqualTo(new CaptureShop());
+        var readyToBuy = new DecisionContext(
+                oneLife,
+                mixed,
+                capturedShop,
+                null,
+                null,
+                null,
+                List.of()
+        );
+        assertThat(profile.decide(readyToBuy).orElseThrow().action())
+                .isEqualTo(new BuyItem(potionShop.shopSnapshotId(), "hpot"));
+        assertThat(profile.decide(context(2, 0, null, potionShop)).orElseThrow().action())
+                .isEqualTo(new CaptureBoard());
+    }
+
+    @Test
+    void delegatesPlainAndUnavailableBoardsToRandomMissionSelection() {
+        var profile = Rot13ProbeWithHealingProfile.create(choice(1, 2));
+        var first = ad("first-plain", null);
+        var second = ad("second-plain", null);
+        var raw = ad("raw-rot13", Map.of("encrypted", 2));
+        var mixed = board(List.of(first, raw, second));
+        var plain = board(List.of(first, second));
+
+        assertThat(profile.decide(context(0, 0, mixed, null)).orElseThrow().action())
+                .isEqualTo(new SolveMission(mixed.snapshotId(), "second-plain"));
+        assertThat(profile.decide(context(0, 0, plain, null)).orElseThrow().action())
+                .isEqualTo(new SolveMission(plain.snapshotId(), "second-plain"));
+        assertThat(profile.decide(context(0, 0, board(List.of(raw)), null))).isEmpty();
+        assertThat(profile.decide(context(0, 0, board(List.of()), null))).isEmpty();
+        assertThat(profile.decide(context(0, 0, null, null)).orElseThrow().action())
+                .isEqualTo(new CaptureBoard());
+    }
+
+    private static BoardAd normalizedAd(String decodedId, Object marker) {
+        var ad = mock(BoardAd.class);
+        when(ad.isEncodingNormalized()).thenReturn(true);
+        when(ad.getAdId()).thenReturn(decodedId);
+        when(ad.getExtraFields()).thenReturn(Map.of("encrypted", marker));
+        return ad;
+    }
+
+    private static RandomGenerator choice(int index, int expectedBound) {
+        return new RandomGenerator() {
+            @Override
+            public long nextLong() {
+                throw new AssertionError("Expected a bounded choice");
+            }
+
+            @Override
+            public int nextInt(int bound) {
+                assertThat(bound).isEqualTo(expectedBound);
+                return index;
+            }
+        };
     }
 
     private static MissionDifficulty estimate(String label, String probability, long successes, long failures) {
