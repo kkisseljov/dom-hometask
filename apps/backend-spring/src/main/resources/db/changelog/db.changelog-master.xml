@@ -19,4 +19,7 @@
     <include file="features/reputation/db.changelog-reputation-202611292300-create-observations.xml"
              relativeToChangelogFile="true"
     />
+    <include file="features/mission-difficulty/db.changelog-mission-difficulty-202612011000-create-and-seed-catalog.xml"
+             relativeToChangelogFile="true"
+    />
 </databaseChangeLog>

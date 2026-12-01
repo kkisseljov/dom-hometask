@@ -3,6 +3,8 @@ package dev.mugloar.backend.automation;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mugloar.backend.BackendApplication;
+import dev.mugloar.backend.automation.profile.AutoPlayProfile;
+import dev.mugloar.backend.automation.profile.RandomWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -11,7 +13,10 @@ import java.io.PrintStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.function.Function;
 import java.util.random.RandomGenerator;
+import java.util.stream.Collectors;
 
 /**
  * Adapts the command line to automated play and renders the runner's output.
@@ -22,6 +27,10 @@ public final class AutoPlayCli {
     private static final String LIST = "--list-autoplay-profiles";
     private static final String PROFILE = "--profile=";
     private static final String DELAY = "--autoplay-delay-ms=";
+    private static final List<ProfileEntry> PROFILES = List.of(
+            new ProfileEntry(RandomWithShopProfile.KEY, RandomWithShopProfile::create),
+            new ProfileEntry(RandomWithHealingProfile.KEY, RandomWithHealingProfile::create)
+    );
 
     private AutoPlayCli() {
     }
@@ -51,8 +60,8 @@ public final class AutoPlayCli {
             err.println(invalid.getMessage());
             return 2;
         }
-        if (options.list()) {
-            out.println(RandomWithShopProfile.KEY);
+        if (options.profile() == null) {
+            PROFILES.forEach(profile -> out.println(profile.key()));
             return 0;
         }
 
@@ -63,7 +72,7 @@ public final class AutoPlayCli {
         ) {
             var runner = context.getBean(AutoPlayRunner.class);
             var summary = runner.run(
-                    RandomWithShopProfile.create(RandomGenerator.getDefault()),
+                    options.profile().factory().apply(RandomGenerator.getDefault()),
                     options.delay(),
                     Thread::sleep,
                     event -> printJson(out, json, "action", event)
@@ -103,19 +112,26 @@ public final class AutoPlayCli {
         }
 
         if (list && !run && profileKey == null && delay == null) {
-            return new Options(true, null, new String[0]);
+            return new Options(null, null, new String[0]);
         }
         if (!run || list || profileKey == null || profileKey.isBlank()) {
             throw new IllegalArgumentException("Use --list-autoplay-profiles or --autoplay --profile=<listed-key>.");
         }
-        if (!RandomWithShopProfile.KEY.equals(profileKey)) {
-            throw new IllegalArgumentException(
-                    "Unknown autoplay profile '%s'. Available profile: %s. Run with --profile=%s."
-                            .formatted(profileKey, RandomWithShopProfile.KEY, RandomWithShopProfile.KEY)
-            );
-        }
+        var profile = resolveProfile(profileKey);
         Duration pause = delay == null ? AutoPlayRunner.DEFAULT_DELAY : delay;
-        return new Options(false, pause, springArgs.toArray(String[]::new));
+        return new Options(profile, pause, springArgs.toArray(String[]::new));
+    }
+
+    private static ProfileEntry resolveProfile(String key) {
+        return PROFILES.stream()
+                .filter(profile -> profile.key().equals(key))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Unknown autoplay profile '%s'. Available profiles: %s.".formatted(
+                                key,
+                                PROFILES.stream().map(ProfileEntry::key).collect(Collectors.joining(", "))
+                        )
+                ));
     }
 
     /**
@@ -148,7 +164,10 @@ public final class AutoPlayCli {
     /**
      * Holds validated CLI settings and the arguments passed to Spring.
      */
-    private record Options(boolean list, Duration delay, String[] springArgs) {
+    private record Options(ProfileEntry profile, Duration delay, String[] springArgs) {
+    }
+
+    private record ProfileEntry(String key, Function<RandomGenerator, AutoPlayProfile> factory) {
     }
 
     /**

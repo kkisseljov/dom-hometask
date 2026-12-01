@@ -139,6 +139,8 @@ Capture the request before dispatch and append the matching response or transpor
 
 #### Manual upstream observations
 
+- In automated smoke run `ec2c7185-c765-42e4-8ae7-a69e31e972fb`, `random-with-healing-v1` first reached 1,007 points at turn 40 (exchange 73) and ended with 1,518 points and zero lives at turn 91 (exchange 154). All 30 successful `hpot` purchases reused the same captured shop snapshot. Use independent runs to measure reliability.
+
 - In the November 30 manual run `e97a3058-aace-4290-a00b-0bd5380c7650`, Solve first crossed the assignment target at exchange 70 with 1,077 points, turn 37, and three lives. The last Solve reported 1,981 points and zero lives at turn 82. This run demonstrates the manual score target in R1.
 - The turn changes reported by Solve and Buy account for one turn per HTTP 200 investigation and one turn per Solve or Buy in this run, including the rejected potion purchase at exchange 4. Investigation did not return a turn. For example, Solve at exchange 6 reported turn 3, investigations at exchanges 8 and 10 returned 200, and the next Solve at exchange 12 reported turn 6. Keep `lastKnownTurn` as the saved pre-dispatch turn. Review board freshness after investigation before changing application behavior.
 - In manual run `25f273a7-744e-4527-82ac-cb7f3ef03eb0`, the board held the same ten ad IDs before and after one successful investigation, and every `expiresIn` fell from 7 to 6 (exchanges 2–4). Five more investigations brought all ten ads to `expiresIn: 1` on the next board (exchange 10). After another investigation, Spring dispatched Solve for `KJ5m2LqO` from that saved board and upstream returned HTTP 400 with a generic Bad Request body (exchanges 11–12). The next board contained ten different IDs (exchange 13). Review current-board invalidation after investigation against this evidence.
@@ -171,7 +173,24 @@ Retain the observed zero-lives result separately from the lifecycle transition u
 
 ## Proposed analytics views
 
-- For the first analytics slice, propose a `mission_difficulty` catalog seeded with known upstream labels, similar to `shop_item`. Keep the raw upstream `probability` on each ad snapshot. Maintain a nullable `estimated_probability` alongside the success, failure, and unknown counts and the calculation time. Calculate the estimate from attempts with known outcomes. A label with no known outcomes has no estimate. Account for newly observed labels when refreshing estimates. These estimates summarize observed play and may vary with mission type, level, and purchases.
+- S3-03 uses a `mission_difficulty` catalog keyed by the exact upstream label and seeded with known labels. Keep the raw upstream `probability` on each ad snapshot. An explicit CLI refresh discovers new nonblank labels on unencoded ads, including ads with no attempts, and recomputes the whole catalog in one transaction. Count committed manual and automated Solve attempts against the exact saved ad. The estimate is successes divided by successes plus failures. Count unknown outcomes separately. A zero denominator yields a null estimate. Use one calculation time per refresh. These estimates summarize observed play and may vary with mission type, level, and purchases.
+
+### Mission difficulty HTTP contract
+
+`GET /api/v1/analytics/mission-difficulties` returns HTTP 200 and a bare array of saved rows in ascending raw label order using PostgreSQL `COLLATE "C"`. An empty catalog returns `[]`. The request reads saved rows without refreshing the catalog or calling Mugloar. Counts are integers. An available estimate is a JSON number from 0 to 1. An available calculation time is a UTC ISO-8601 timestamp. Serialize missing values explicitly as null. Seed rows have null calculation time until refreshed. A refreshed row with no known outcomes has null probability and the shared refresh timestamp.
+
+```json
+[
+  {
+    "label": "Gamble",
+    "successCount": 2,
+    "failureCount": 3,
+    "unknownCount": 1,
+    "estimatedProbability": 0.4,
+    "calculatedAt": "2026-12-01T10:00:00Z"
+  }
+]
+```
 
 ### Proposed automated strategy selection
 
@@ -180,6 +199,8 @@ An `AutoPlayProfile` combines decision rules under a versioned key such as `rand
 The CLI lists profile keys and selects one with `--profile`. Persist the selected profile version with the run. For a profile that uses estimated probabilities, read the estimates at run start and record which estimates were used. Keep the game loop and shared request pacing independent of decision rules.
 
 The CLI currently exposes `random-with-shop-v2`. It chooses a random eligible unencoded mission and begins considering random affordable purchases at confirmed turn five. After a dispatched Buy, including an observed rejection, the next Buy is eligible once the confirmed turn is at least five greater than the turn immediately before that dispatch. Turn jumps do not cause catch-up purchases. An unaffordable opportunity leaves eligibility open. Capture the shop when a purchase opportunity needs offers and reuse the current snapshot afterward. Compare captured prices with confirmed gold. Periodic sampling is a follow-up. An unknown Buy or Solve outcome stops the run without retry.
+
+The CLI also exposes `random-with-healing-v1`. It chooses random eligible unencoded missions and gives `hpot` priority at one confirmed life. For an unknown shop, 50 confirmed gold is the capture threshold based on the observed potion price. This can defer discovery of a cheaper offer. With a current snapshot, use the captured price. An observed rejected potion purchase suppresses healing until the life count changes. The rule uses the latest confirmed purchase at the current life count, which covers this profile's only purchase type. An unknown Buy stops the run without retry.
 
 The 1,000-point milestone measures the profile. A started game can end normally below target. Report the final score, milestone, and stop reason. An execution failure uses a nonzero CLI exit status. Count failed starts without a saved session separately from started games in baseline reports. Persist the profile key in `game_session.strategy_version` for S3-01. A column rename and persistent failed-start or run termination status are follow-ups.
 - Compare success rates by difficulty label and task type with counts and uncertainty intervals. Allow filtering by dragon level and play mode.

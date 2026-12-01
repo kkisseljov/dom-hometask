@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.31.xsd"
+>
+
+    <changeSet id="202612011000-01-mission-difficulty-create-catalog" author="codex">
+        <sql>
+            CREATE TABLE mission_difficulty (
+                label text CONSTRAINT pk_mission_difficulty PRIMARY KEY,
+                success_count bigint NOT NULL DEFAULT 0,
+                failure_count bigint NOT NULL DEFAULT 0,
+                unknown_count bigint NOT NULL DEFAULT 0,
+                estimated_probability numeric,
+                calculated_at timestamptz,
+                CONSTRAINT ck_mission_difficulty_probability CHECK (estimated_probability BETWEEN 0 AND 1)
+            );
+        </sql>
+    </changeSet>
+
+    <changeSet id="202612011000-02-mission-difficulty-seed-catalog" author="codex">
+        <sql>
+            INSERT INTO mission_difficulty (label) VALUES
+                -- Messages exchange 2, session 0152990f-ccb4-4d5c-9320-3c01375be8f2
+                ('Gamble'), ('Piece of cake'), ('Playing with fire'), ('Rather detrimental'),
+                ('Sure thing'), ('Walk in the park'),
+                -- Messages exchange 2, session 08319181-ff41-4e17-b136-a7561b0eee61
+                ('Hmmm....'), ('Quite likely'), ('Risky'),
+                -- Messages exchange 6, session 3401c78b-5b82-432f-8b00-a90a1301d6f4
+                ('Suicide mission'),
+                -- Messages exchange 120, session e97a3058-aace-4290-a00b-0bd5380c7650
+                ('Impossible');
+        </sql>
+    </changeSet>
+</databaseChangeLog>

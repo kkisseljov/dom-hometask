@@ -11,8 +11,12 @@ public record DecisionContext(
         NoticeBoard board,
         ShopCapture shop,
         Integer lastBuyDispatchTurn,
-        ReputationObservation latestReputation
+        ReputationObservation latestReputation,
+        ConfirmedPurchase lastPurchaseAtCurrentLives
 ) {
     /** Pairs a shop snapshot with the confirmed turn at capture. */
     public record ShopCapture(ShopResponse response, int turn) {}
+
+    /** The last observed Buy during this unchanged life count, if any. */
+    public record ConfirmedPurchase(String itemId, boolean success) {}
 }

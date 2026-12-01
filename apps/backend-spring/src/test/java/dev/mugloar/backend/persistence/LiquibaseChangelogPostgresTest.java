@@ -48,7 +48,7 @@ class LiquibaseChangelogPostgresTest {
             firstRun = changelog(context);
 
             assertThat(firstRun)
-                    .isNotEmpty()
+                    .hasSize(11)
                     .allSatisfy(row -> assertThat(row.get("exectype")).isEqualTo("EXECUTED"));
         }
 

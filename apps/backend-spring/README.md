@@ -17,11 +17,11 @@ Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker runn
 .\mvnw.cmd clean test
 ```
 
-Expect 60 passing tests, including 18 gameplay HTTP cases and 15 automated player cases. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
+Expect 68 passing tests. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
 For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Leave database environment variables unset and run the JUnit configuration.
 
-The [startup test](src/test/java/dev/mugloar/backend/persistence/LiquibaseChangelogPostgresTest.java) starts Spring twice against the same database. It checks the initially empty public schema and compares Liquibase history, including checksums, after restart. Expect Hibernate validation on both starts, nine Liquibase changesets on startup, and zero on restart.
+The [startup test](src/test/java/dev/mugloar/backend/persistence/LiquibaseChangelogPostgresTest.java) starts Spring twice against the same database. It checks the initially empty public schema and compares Liquibase history, including checksums, after restart. Expect Hibernate validation on both starts, eleven Liquibase changesets on startup, and zero on restart.
 
 Each HTTP suite uses a unique schema and starts its own Spring application on an ephemeral loopback port. Gameplay uses a mocked upstream client and verifies committed state independently of HTTP requests. The reputation archive scenario delegates to a real client pointed at a loopback stub.
 
@@ -35,6 +35,22 @@ Run all five PostgreSQL HTTP suites with the selector below, or use one class na
 
 ```powershell
 .\mvnw.cmd "-Dtest=SessionBoardPostgresTest,SolvePostgresTest,ShopPurchasePostgresTest,ReputationPostgresTest,GameActionContentionPostgresTest" test
+```
+
+## Mission difficulty catalog
+
+With PostgreSQL running, refresh the saved estimates from committed Solve attempts.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--refresh-mission-difficulty"
+```
+
+The command runs in a non-web context and reports the number of labels after the refresh commits. A failure exits nonzero. Run it separately from autoplay. The server exposes the saved catalog at `GET /api/v1/analytics/mission-difficulties` under the [mission difficulty HTTP contract](../../DOMAIN.md#mission-difficulty-http-contract). The GET reads the latest committed calculation. Before the first refresh, the seed counts are zero and estimates and timestamps are null.
+
+Run the focused refresh, HTTP, and migration restart checks from the same directory.
+
+```powershell
+.\mvnw.cmd "-Dtest=MissionDifficultyPostgresTest,LiquibaseChangelogPostgresTest" test
 ```
 
 ## Automated play
@@ -54,7 +70,15 @@ docker compose up -d --wait postgres
 
 The CLI uses a non-web Spring context. One automated run can hold the database-wide lease at a time. The default pause is 200 ms between upstream actions. Append `--autoplay-delay-ms=<milliseconds>` inside the Maven application arguments to configure it.
 
-The profile can buy from turn 5 and waits at least five confirmed turns after the turn at which it dispatched its last Buy. A valid rejection counts as an attempt. When no offer is affordable, the player continues solving and reconsiders after the next confirmed outcome. Shop offers are reused across purchases.
+`random-with-shop-v2` can buy from turn 5 and waits at least five confirmed turns after the turn at which it dispatched its last Buy. A valid rejection counts as an attempt. When no offer is affordable, the player continues solving and reconsiders after the next confirmed outcome. Shop offers are reused across purchases.
+
+Launch the healing profile with the same database setup.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=random-with-healing-v1"
+```
+
+`random-with-healing-v1` selects random eligible missions and prioritizes an affordable `hpot` at exactly one confirmed life. With unknown offers, it captures the shop at 50 gold or more and then uses the captured price. If the potion is missing or unaffordable, mission play continues. A confirmed rejection suppresses further healing purchases until the confirmed life count changes. Either profile stops on an unknown mutation outcome.
 
 The CLI emits JSON action and summary lines alongside Spring and Maven logs. The summary reports the saved session ID when available, the stop reason, final confirmed stats, and the first confirmed turn at or above 1,000 points. Running out of lives or eligible missions exits successfully, including below 1,000. An execution failure exits nonzero. The Maven and IntelliJ launch instructions use the root `.game-exchanges` directory for both manual and automated sessions. The NDJSON `playMode` field identifies the mode.
 

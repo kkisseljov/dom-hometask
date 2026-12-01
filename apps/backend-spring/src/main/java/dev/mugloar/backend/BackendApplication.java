@@ -1,5 +1,6 @@
 package dev.mugloar.backend;
 
+import dev.mugloar.backend.analytics.difficulty.MissionDifficultyCli;
 import dev.mugloar.backend.automation.AutoPlayCli;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -8,13 +9,17 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class BackendApplication {
 
     public static void main(String[] args) {
-        if (AutoPlayCli.isRequested(args)) {
-            int status = AutoPlayCli.execute(args);
-            if (status != 0) {
-                System.exit(status);
-            }
+        int status;
+        if (MissionDifficultyCli.isRequested(args)) {
+            status = MissionDifficultyCli.execute(args);
+        } else if (AutoPlayCli.isRequested(args)) {
+            status = AutoPlayCli.execute(args);
+        } else {
+            SpringApplication.run(BackendApplication.class, args);
             return;
         }
-        SpringApplication.run(BackendApplication.class, args);
+        if (status != 0) {
+            System.exit(status);
+        }
     }
 }

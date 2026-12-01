@@ -1,6 +1,7 @@
 package dev.mugloar.backend.automation;
 
 import dev.mugloar.backend.automation.decision.DecisionContext;
+import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
 import dev.mugloar.backend.automation.decision.DecisionContext.ShopCapture;
 import dev.mugloar.backend.game.board.BoardService.NoticeBoard;
 import dev.mugloar.backend.game.session.GameSession;
@@ -23,6 +24,8 @@ final class AutoPlayRunState {
     private NoticeBoard board;
     private ShopCapture shop;
     private Integer lastBuyDispatchTurn;
+    // Keep a list of confirmed attempts if a profile needs to remember several purchases at the same life count.
+    private ConfirmedPurchase lastPurchaseAtCurrentLives;
 
     /** Records the committed session and its initial stats. */
     void confirmStart(GameSession session) {
@@ -46,15 +49,26 @@ final class AutoPlayRunState {
     }
 
     /** Applies the committed Buy result and records the turn before dispatch for the purchase interval. */
-    void confirmBuy(GameSession session, int dispatchTurn) {
+    void confirmBuy(GameSession session, int dispatchTurn, ConfirmedPurchase purchase) {
+        boolean sameLives = stats.getLives().equals(session.getStats().getLives());
         applyMutation(session);
         lastBuyDispatchTurn = dispatchTurn;
+        if (sameLives) {
+            lastPurchaseAtCurrentLives = purchase;
+        }
     }
 
     /** Builds the view shared by all rules during the next arbitration pass. */
     DecisionContext context() {
-        // This profile starts a fresh session and makes no reputation observations.
-        return new DecisionContext(stats, board, shop, lastBuyDispatchTurn, null);
+        // Automated runs currently start fresh and make no reputation observations.
+        return new DecisionContext(
+                stats,
+                board,
+                shop,
+                lastBuyDispatchTurn,
+                null,
+                lastPurchaseAtCurrentLives
+        );
     }
 
     /** Applies confirmed stats and drops cached snapshots whose IDs are no longer selected. */
@@ -70,6 +84,9 @@ final class AutoPlayRunState {
 
     /** Replaces confirmed stats and records the first observed turn at or above the score target. */
     private void applyStats(GameStats confirmed) {
+        if (stats != null && !stats.getLives().equals(confirmed.getLives())) {
+            lastPurchaseAtCurrentLives = null;
+        }
         stats = confirmed;
         if (firstTargetTurn == null && stats.getScore() >= 1_000) {
             firstTargetTurn = stats.getTurn();

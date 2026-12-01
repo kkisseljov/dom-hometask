@@ -1,6 +1,7 @@
 package dev.mugloar.backend.automation;
 
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
+import dev.mugloar.backend.automation.profile.RandomWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
 import dev.mugloar.backend.automation.rules.SolveRandomMission;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -388,6 +389,115 @@ class AutoPlayPostgresTest {
     }
 
     @Test
+    void healingCliBuysFromTheCapturedShopAndSolvesOnAFreshBoard() throws Exception {
+        var replies = List.of(
+                start(2, 100, 0, 0),
+                board(BOARD),
+                solve(200, solvePayload(false, 1, 100, 0, 1)),
+                shop(SHOP),
+                buy(200, buyPayload(true, 2, 50, 2)),
+                board(BOARD),
+                solve(200, solvePayload(false, 0, 50, 0, 3))
+        );
+        prepare(replies);
+        var output = new ByteArrayOutputStream();
+
+        // Select through the CLI and check that the heal gives way to mission play while gold is still sufficient.
+        assertThat(runCli(output, "random-with-healing-v1")).isZero();
+        assertRequests(replies);
+        var summary = outputSummary(output);
+        assertThat(summary.path("profile").asText()).isEqualTo("random-with-healing-v1");
+        assertThat(summary.path("stopReason").asText()).isEqualTo("NO_LIVES");
+
+        // Link archived selections and committed attempts to the exact captured offers and board.
+        UUID id = UUID.fromString(summary.required("sessionId").asText());
+        var saved = context.getBean(GameSessionRepository.class).findById(id).orElseThrow();
+        assertThat(saved.getStrategyVersion()).isEqualTo("random-with-healing-v1");
+        var archived = archiveRequests(id);
+        assertThat(archived).hasSize(7);
+        UUID shopId = UUID.fromString(exchangeId(archived.get(3)));
+        UUID freshBoardId = UUID.fromString(exchangeId(archived.get(5)));
+        assertThat(freshBoardId).isNotEqualTo(UUID.fromString(exchangeId(archived.get(1))));
+        assertThat(archived.get(4).path("snapshotId").asText()).isEqualTo(shopId.toString());
+        assertThat(archived.get(6).path("snapshotId").asText()).isEqualTo(freshBoardId.toString());
+
+        assertThat(jdbc().queryForMap("""
+                select o.snapshot_id, a.item_id, a.shopping_success, a.after_lives, a.exchange_id
+                from purchase_attempt a join shop_offer o on a.offer_id = o.id
+                where a.session_id = ?
+                """, id))
+                .containsEntry("snapshot_id", shopId)
+                .containsEntry("item_id", "hpot")
+                .containsEntry("shopping_success", true)
+                .containsEntry("after_lives", 2)
+                .containsEntry("exchange_id", UUID.fromString(exchangeId(archived.get(4))));
+        assertThat(jdbc().queryForMap("""
+                select ad.snapshot_id, ad.ad_id, a.before_lives
+                from solve_attempt a join board_ad ad on a.board_ad_id = ad.id
+                where a.exchange_id = ?
+                """, UUID.fromString(exchangeId(archived.get(6)))))
+                .containsEntry("snapshot_id", freshBoardId)
+                .containsEntry("ad_id", "mission")
+                .containsEntry("before_lives", 2);
+    }
+
+    @Test
+    void rejectedHealingStaysSuppressedUntilTheLifeCountChanges() {
+        var replies = List.of(
+                start(1, 50, 0, 0),
+                shop(SHOP),
+                buy(200, buyPayload(false, 1, 50, 2)),
+                board(BOARD),
+                solve(200, solvePayload(true, 1, 50, 100, 3)),
+                board(BOARD),
+                solve(200, solvePayload(true, 2, 50, 200, 4)),
+                board(BOARD),
+                solve(200, solvePayload(false, 1, 50, 200, 5)),
+                buy(200, buyPayload(false, 1, 50, 6)),
+                board(BOARD),
+                solve(200, solvePayload(false, 0, 50, 200, 7))
+        );
+        prepare(replies);
+        var profile = RandomWithHealingProfile.create(RandomGenerator.getDefault());
+
+        // Remain at one life across a later Solve, then leave and reenter the episode.
+        var summary = run(profile, FAST_DELAY, delay -> {}, event -> {});
+        assertRequests(replies);
+        assertThat(summary.stopReason()).isEqualTo(NO_LIVES);
+
+        // Both rejections were committed, one for each episode, with the original shop offer.
+        var attempts = jdbc().queryForList("""
+                select before_turn, shopping_success, item_id, offer_id
+                from purchase_attempt where session_id = ? order by exchange_order
+                """, summary.sessionId());
+        assertThat(attempts).satisfiesExactly(
+                row -> assertThat(row).containsEntry("before_turn", 0)
+                        .containsEntry("shopping_success", false).containsEntry("item_id", "hpot"),
+                row -> assertThat(row).containsEntry("before_turn", 5)
+                        .containsEntry("shopping_success", false).containsEntry("item_id", "hpot")
+        );
+        assertThat(attempts.getFirst().get("offer_id")).isEqualTo(attempts.getLast().get("offer_id"));
+    }
+
+    @Test
+    void unknownHealingBuyStopsWithoutRetry() {
+        var replies = List.of(start(1, 50, 0, 0), shop(SHOP), buy(502, "{}"));
+        prepare(replies);
+        var profile = RandomWithHealingProfile.create(RandomGenerator.getDefault());
+
+        var summary = run(profile, FAST_DELAY, delay -> {}, event -> {});
+        assertRequests(replies);
+        assertThat(summary.stopReason()).isEqualTo(UNKNOWN_OUTCOME);
+        assertThat(summary.stats().getLives()).isEqualTo(1);
+        assertThat(jdbc().queryForMap("""
+                select item_id, shopping_success, error_code from purchase_attempt where session_id = ?
+                """, summary.sessionId()))
+                .containsEntry("item_id", "hpot")
+                .containsEntry("shopping_success", null)
+                .containsEntry("error_code", "UPSTREAM_ERROR");
+    }
+
+    @Test
     void cliRunsWithTheRealContextAndReportsNormalAndFailedStarts() throws Exception {
         // A milestone reached at Start is retained when the fresh board has no eligible mission.
         var replies = List.of(start(3, 0, 1_000, 0), board("""
@@ -395,7 +505,7 @@ class AutoPlayPostgresTest {
                 """));
         prepare(replies);
         var output = new ByteArrayOutputStream();
-        assertThat(runCli(output)).isZero();
+        assertThat(runCli(output, "random-with-shop-v2")).isZero();
         assertRequests(replies);
         var lines = output.toString(UTF_8).lines().toList();
         var actions = new ArrayList<String>();
@@ -434,7 +544,7 @@ class AutoPlayPostgresTest {
         var fail = List.of(new Reply("POST /game/start", 503, "{}"));
         prepare(fail);
         output.reset();
-        assertThat(runCli(output)).isEqualTo(1);
+        assertThat(runCli(output, "random-with-shop-v2")).isEqualTo(1);
         assertRequests(fail);
         var failure = outputSummary(output);
         assertThat(failure.path("sessionId").isNull()).isTrue();
@@ -442,9 +552,9 @@ class AutoPlayPostgresTest {
         assertThat(context.getBean(GameSessionRepository.class).count()).isEqualTo(before);
     }
 
-    private static int runCli(ByteArrayOutputStream output) {
+    private static int runCli(ByteArrayOutputStream output, String profileKey) {
         var args = new ArrayList<>(List.of(applicationArgs()));
-        args.addAll(List.of("--autoplay", "--profile=random-with-shop-v2", "--autoplay-delay-ms=0"));
+        args.addAll(List.of("--autoplay", "--profile=" + profileKey, "--autoplay-delay-ms=0"));
         return AutoPlayCli.execute(args.toArray(String[]::new), new PrintStream(output), System.err);
     }
 
