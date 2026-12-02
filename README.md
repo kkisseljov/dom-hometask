@@ -4,6 +4,28 @@ A full-stack solution for the Visual and Scripting Adventures. Play manually in 
 
 ## Run locally
 
+With Docker running, start PostgreSQL, Spring and Vue from the repository root.
+
+```sh
+docker compose up --build --wait
+```
+
+Open [http://localhost:8081](http://localhost:8081). Spring applies the migrations on startup. If port 8081 is in use, set `MUGLOAR_WEB_PORT` before starting Compose. Playing a game calls the live Mugloar API.
+
+- **Manual play.** Select **Start new game**, load the board, and choose a mission. Visit the shop to buy items or select **Investigate** to measure reputation. Reopen the game URL to view saved stats and history.
+- **Automated play.** Open **Automated play** from Home, select a profile such as `estimated-reward-with-healing-v1`, and follow the live log through the final summary.
+- **History and Analytics.** Browse saved sessions, including their latest observed reputation, and inspect measured success rates by mission difficulty. A fresh database has bundled estimates available on startup.
+
+To run a profile in the terminal using the same Compose database and archive, run:
+
+```sh
+docker compose run --rm backend --autoplay --profile=estimated-reward-with-healing-v1
+```
+
+`docker compose down` stops the stack. PostgreSQL data and NDJSON exchanges persist in named volumes.
+
+### Develop with Maven and Vite
+
 Use JDK 25, Docker Compose, and Node.js 24. From the repository root, start the backend in PowerShell.
 
 ```powershell
@@ -22,11 +44,7 @@ npm.cmd run dev
 
 On Linux or macOS, use `./mvnw` and `npm` in the same commands.
 
-Open [http://localhost:5173](http://localhost:5173). Spring applies the database migrations on startup. Playing a game calls the live Mugloar API.
-
-- **Manual play.** Select **Start new game**, load the board, and choose a mission. Visit the shop to buy items or select **Investigate** to measure reputation. Reopen the game URL to view saved stats and history.
-- **Automated play.** Open **Automated play** from Home, select a profile such as `estimated-reward-with-healing-v1`, and follow the live log through the final summary. For terminal usage, see the [CLI instructions](apps/backend-spring/README.md#launch-from-the-cli).
-- **History and Analytics.** Browse saved sessions, including their latest observed reputation, and inspect measured success rates by mission difficulty. A fresh database has bundled estimates available on startup.
+Open [http://localhost:5173](http://localhost:5173). For IDE and CLI setup, see the [Spring README](apps/backend-spring/README.md).
 
 ## Verification
 

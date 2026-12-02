@@ -11,7 +11,7 @@ See the [requirements and API contracts](DOMAIN.md) for accepted behavior and th
 | Reorganize automation reporting and Spring tests | Done | CLI and HTTP share the types and formatter in `automation.reporting`. The test suites separate mission selection, reputation, termination and shop catalog checks. The final Spring run passed 117 tests on Testcontainers PostgreSQL 17.12. |
 | Polish source style and Javadoc | In progress | Focus on gameplay entry points, transaction boundaries and automation. Verify after the final code pass. |
 | Update evaluator documentation | Done | The root README covers setup, verification, architecture and live results. The module READMEs hold operational details. |
-| Deliver root Docker Compose | Open | Start PostgreSQL, Spring and Vue together and verify the instructions from a fresh checkout. Until then, the README documents the module-based launch. |
+| Deliver root Docker Compose | Done | Built from a clean source export and started PostgreSQL, Spring and Vue together. Verified 14 migrations on first boot and zero on restart, empty History, 11 bundled estimates and seven profiles. A mocked game verified incremental HTTP output through Nginx, a terminal summary and persistence in History and NDJSON. |
 
 ## Delivered stages
 
