@@ -13,6 +13,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import static dev.mugloar.backend.game.http.GameRequestIds.parseId;
 
+/**
+ * Serves saved session details and the paginated history.
+ */
 @RestController
 @RequestMapping("/api/v1/games")
 @RequiredArgsConstructor
@@ -27,7 +30,6 @@ public class GameSessionController {
     PageDto<SavedSessionResponse> listSessions(
             @RequestParam MultiValueMap<String, String> parameters
     ) throws ServletRequestBindingException {
-
         var pageable = PageRequestParser.parseFixedOrder(parameters, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE)
                 .orElseThrow(() -> new ServletRequestBindingException("Invalid pagination parameters."));
 

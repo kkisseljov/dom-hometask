@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.random.RandomGenerator;
 
 /**
- * Assembles the versioned random mission and purchase strategy used by the CLI.
+ * Composes random mission selection with purchases spaced by confirmed turns.
  */
 public final class RandomWithShopProfile {
 

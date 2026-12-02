@@ -12,7 +12,9 @@ import java.util.Optional;
 import java.util.random.RandomGenerator;
 import java.util.regex.Pattern;
 
-/** Selects an eligible mission by the fewest attempts in the run's saved catalog. */
+/**
+ * Selects an eligible mission by the fewest attempts in the run's saved catalog.
+ */
 public record SolveLeastSampledMission(RandomGenerator random) implements DecisionRule {
 
     // Unicode White_Space matches the catalog's blank check, including nonbreaking spaces.
@@ -27,6 +29,11 @@ public record SolveLeastSampledMission(RandomGenerator random) implements Decisi
         );
     }
 
+    /**
+     * Ranks ads with nonblank labels by their saved total of successes, failures, and unknown outcomes.
+     * A nonblank label absent from the catalog has zero attempts. Choose randomly among equal minima
+     * or among all eligible ads when none has a nonblank label.
+     */
     private BoardAd select(List<BoardAd> eligible, DecisionContext context) {
         var counts = new HashMap<String, Long>();
         for (var difficulty : context.missionDifficulties()) {
@@ -47,6 +54,7 @@ public record SolveLeastSampledMission(RandomGenerator random) implements Decisi
                 minimum = count;
                 leastSampled.clear();
             }
+
             if (count == minimum) {
                 leastSampled.add(ad);
             }

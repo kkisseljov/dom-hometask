@@ -8,7 +8,9 @@ import java.util.UUID;
 public record BoardResponse(UUID snapshotId, List<BoardMessage> messages) {
 
     public static BoardResponse from(BoardService.NoticeBoard board) {
-        var messages = board.messages().stream().map(BoardMessage::from).toList();
+        var messages = board.messages().stream()
+                .map(BoardMessage::from).toList();
+
         return new BoardResponse(board.snapshotId(), messages);
     }
 

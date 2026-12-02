@@ -5,7 +5,9 @@ import dev.mugloar.backend.game.session.GameStats;
 
 import java.util.UUID;
 
-/** Reports a runner lifecycle step or gameplay result with the last confirmed game state. */
+/**
+ * Reports a runner lifecycle step or gameplay result with the last confirmed game state.
+ */
 record RunnerActionEvent(
         UUID sessionId,
         String profile,
@@ -16,4 +18,5 @@ record RunnerActionEvent(
         ReputationObservation latestReputation,
         UUID attemptId,
         String error
-) {}
+) {
+}

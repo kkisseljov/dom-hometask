@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
+/** Provides saved estimates to readers and owns the explicit catalog refresh transaction. */
 @Service
 public class MissionDifficultyService {
 
@@ -15,7 +16,12 @@ public class MissionDifficultyService {
         this.repository = repository;
     }
 
-    /** Locks the catalog before the aggregation statement takes its snapshot. The lock lasts through commit. */
+    /**
+     * Locks the catalog before the aggregation statement takes its snapshot.
+     * Holds the lock until the transaction ends.
+     *
+     * @return the number of catalog rows inserted or updated
+     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public int refresh() {
         repository.lockForRefresh();

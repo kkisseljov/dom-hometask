@@ -38,25 +38,28 @@ class AutoPlayRunner {
         var state = new AutoPlayRunState();
         RunStopReason reason = RunStopReason.LOCK_ERROR;
         String lockOperation = ACQUIRE_LOCK;
+
         try (var lease = runLock.tryAcquire()) {
             lockOperation = RELEASE_LOCK;
+
             if (lease == null) {
                 reason = RunStopReason.RUN_IN_PROGRESS;
             } else {
                 try {
-                    reason = play(
-                            options,
-                            events,
-                            state,
-                            lease
-                    );
+                    reason = play(options, events, state, lease);
                 } catch (StreamDeliveryException disconnected) {
                     reason = RunStopReason.CLIENT_DISCONNECTED;
                     interruptDisconnectedSession(state.getSessionId(), disconnected);
                 }
             }
         } catch (SQLException failure) {
-            log.error("Failed to {} automated run lock for session {}", lockOperation, state.getSessionId(), failure);
+            log.error(
+                    "Failed to {} automated run lock for session {}",
+                    lockOperation,
+                    state.getSessionId(),
+                    failure
+            );
+
             if (reason != RunStopReason.CLIENT_DISCONNECTED) {
                 reason = RunStopReason.LOCK_ERROR;
             }
@@ -64,6 +67,7 @@ class AutoPlayRunner {
             Thread.currentThread().interrupt();
             reason = RunStopReason.INTERRUPTED;
         }
+
         return new RunnerSummary(
                 state.getSessionId(),
                 options.profile().key(),
@@ -73,12 +77,15 @@ class AutoPlayRunner {
         );
     }
 
-    /** Records a local interruption before surrendering the run lease. */
+    /**
+     * Records a local interruption before surrendering the run lease.
+     */
     private void interruptDisconnectedSession(UUID sessionId, StreamDeliveryException disconnected) {
         log.debug("Autoplay stream delivery failed for session {}", sessionId, disconnected.getCause());
         if (sessionId == null) {
             return;
         }
+
         try {
             sessions.interruptDisconnectedRun(sessionId);
         } catch (RuntimeException failure) {
@@ -98,11 +105,14 @@ class AutoPlayRunner {
         if (isLeaseLost(lease, state.getSessionId())) {
             return RunStopReason.LOCK_LOST;
         }
+
+        // Record Start before loading the estimates used for the rest of the run.
         var profile = options.profile();
         var start = AutoPlayActionExecutor.executeWorkflow(RunnerEventKind.START, state.getSessionId(), () -> {
             state.confirmStart(sessions.startAutomatedGame(profile.key()));
             return new AutoPlayActionResult(AutoPlayActionOutcome.COMPLETED, null, null);
         });
+
         events.accept(new RunnerEvent.Result(
                 actionEvent(
                         state,
@@ -114,17 +124,21 @@ class AutoPlayRunner {
                 null,
                 null
         ));
+
         if (start.outcome() == AutoPlayActionOutcome.FAILED) {
             return RunStopReason.START_FAILED;
         }
+
         checkInterrupted();
         if (!loadMissionDifficulties(state)) {
             return RunStopReason.MISSION_DIFFICULTY_READ_FAILED;
         }
 
+        // Choose from confirmed state, pace the dispatch, and publish its result before deciding again.
         while (state.getStats().getLives() > 0) {
             var beforeDispatch = state.context();
             var selection = profile.decide(beforeDispatch);
+
             if (selection.isEmpty()) {
                 events.accept(new RunnerEvent.Result(
                         actionEvent(
@@ -139,6 +153,7 @@ class AutoPlayRunner {
                 ));
                 return RunStopReason.NO_ELIGIBLE_MISSION;
             }
+
             options.pause().waitFor(options.delay());
             if (isLeaseLost(lease, state.getSessionId())) {
                 return RunStopReason.LOCK_LOST;
@@ -154,6 +169,7 @@ class AutoPlayRunner {
                     beforeDispatch.latestReputation(),
                     state.selectedAdPreview(command)
             ));
+
             checkInterrupted();
             var result = actions.executeAction(command, state, beforeDispatch);
 
@@ -164,11 +180,13 @@ class AutoPlayRunner {
                     decision.reason(),
                     result
             );
+
             var board = command instanceof AutoPlayAction.CaptureBoard
                     && result.outcome() == AutoPlayActionOutcome.COMPLETED
                     ? state.capturedBoardPreview()
                     : null;
             events.accept(new RunnerEvent.Result(payload, command, board));
+
             switch (result.outcome()) {
                 case UNKNOWN -> {
                     return RunStopReason.UNKNOWN_OUTCOME;
@@ -179,8 +197,10 @@ class AutoPlayRunner {
                 default -> {
                 }
             }
+
             checkInterrupted();
         }
+
         return RunStopReason.NO_LIVES;
     }
 
@@ -234,6 +254,7 @@ class AutoPlayRunner {
      */
     private static boolean isLeaseLost(AutoPlayRunLock.Lease lease, UUID sessionId) throws InterruptedException {
         checkInterrupted();
+
         boolean valid;
         try {
             valid = lease.isValid();
@@ -241,6 +262,7 @@ class AutoPlayRunner {
             log.error("Failed to validate automated run lock for session {}", sessionId, failure);
             valid = false;
         }
+
         checkInterrupted();
         return !valid;
     }

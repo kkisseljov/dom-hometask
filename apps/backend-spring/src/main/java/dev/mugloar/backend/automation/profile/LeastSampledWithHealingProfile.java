@@ -6,7 +6,9 @@ import dev.mugloar.backend.automation.rules.SolveLeastSampledMission;
 import java.util.List;
 import java.util.random.RandomGenerator;
 
-/** Composes healing with mission selection for collecting difficulty observations. */
+/**
+ * Composes healing with mission selection for collecting difficulty observations.
+ */
 public final class LeastSampledWithHealingProfile {
 
     public static final String KEY = "least-sampled-with-healing-v1";

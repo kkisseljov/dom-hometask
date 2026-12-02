@@ -12,7 +12,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.random.RandomGenerator;
 
-/** Selects an eligible mission by expected reward using the run's saved estimates. */
+/**
+ * Selects an eligible mission by expected reward using the run's saved estimates.
+ */
 public record SolveEstimatedRewardMission(RandomGenerator random) implements DecisionRule {
 
     @Override
@@ -24,6 +26,11 @@ public record SolveEstimatedRewardMission(RandomGenerator random) implements Dec
         );
     }
 
+    /**
+     * Ranks ads by saved probability times advertised reward, looking up each estimate by exact label.
+     * A measured zero participates in ranking. If several ads share the maximum score, select randomly
+     * among them. If every estimate is missing, select randomly from all eligible ads.
+     */
     private BoardAd select(List<BoardAd> eligible, DecisionContext context) {
         var probabilities = new HashMap<String, BigDecimal>();
         for (var difficulty : context.missionDifficulties()) {
@@ -39,11 +46,16 @@ public record SolveEstimatedRewardMission(RandomGenerator random) implements Dec
             }
 
             BigDecimal score = probability.multiply(BigDecimal.valueOf(ad.getReward()));
-            int comparison = highestScore == null ? 1 : score.compareTo(highestScore);
+
+            int comparison = highestScore == null
+                    ? 1
+                    : score.compareTo(highestScore);
+
             if (comparison > 0) {
                 highestScore = score;
                 best.clear();
             }
+
             if (comparison >= 0) {
                 best.add(ad);
             }

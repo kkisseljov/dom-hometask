@@ -30,6 +30,7 @@ public class GameSessionLocks {
         if (!sessions.tryLockForAction(sessionId)) {
             throw new GameOperationException(conflictCode);
         }
+
         return lockSession(sessionId);
     }
 
@@ -47,6 +48,7 @@ public class GameSessionLocks {
         if (!"ACTIVE".equals(session.getStatus()) || session.getGameId() == null) {
             throw new GameOperationException(SESSION_CLOSED);
         }
+
         return session;
     }
 }

@@ -4,6 +4,10 @@ import org.springframework.data.domain.Page;
 
 import java.util.List;
 
+/**
+ * Exposes page items and the agreed pagination fields without serializing Spring Data's
+ * internal page and sort metadata.
+ */
 public record PageDto<T>(
         List<T> items,
         int page,

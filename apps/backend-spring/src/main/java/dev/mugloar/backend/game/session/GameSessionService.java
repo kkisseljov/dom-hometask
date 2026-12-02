@@ -24,6 +24,9 @@ import static dev.mugloar.backend.game.GameOperationException.Code.INVALID_REQUE
 import static dev.mugloar.backend.game.GameOperationException.Code.SESSION_NOT_FOUND;
 import static dev.mugloar.backend.game.GameOperationException.Code.UPSTREAM_ERROR;
 
+/**
+ * Starts and closes local sessions and reads saved state for the session API.
+ */
 @Service
 @RequiredArgsConstructor
 public class GameSessionService {
@@ -60,6 +63,7 @@ public class GameSessionService {
     public void interruptDisconnectedRun(UUID sessionId) {
         var session = sessions.findForUpdate(sessionId)
                 .orElseThrow(() -> new GameOperationException(SESSION_NOT_FOUND));
+
         if ("ACTIVE".equals(session.getStatus())) {
             session.interruptLocally("CLIENT_DISCONNECTED", Instant.now());
         }
@@ -68,6 +72,7 @@ public class GameSessionService {
     private GameSession startGame(String playMode, String profileKey) {
         var apiSession = new GameApiSession(UUID.randomUUID(), playMode);
         GameSession session;
+
         try {
             GameApiResult result = client.start(apiSession);
             session = new GameSession(
@@ -87,6 +92,7 @@ public class GameSessionService {
         } catch (GameApiException | IllegalArgumentException failure) {
             throw new GameOperationException(UPSTREAM_ERROR, null, failure);
         }
+
         return sessions.save(session);
     }
 
@@ -95,19 +101,27 @@ public class GameSessionService {
         if (sessionId == null) {
             throw new GameOperationException(INVALID_REQUEST, "A session ID is required.");
         }
+
         return sessions.findById(sessionId)
                 .orElseThrow(() -> new GameOperationException(SESSION_NOT_FOUND));
     }
 
+    /**
+     * Pages saved sessions before loading the latest reputation for the IDs on that page.
+     * The separate reads can observe different commits during active play.
+     */
     Page<SessionWithReputation> listSessions(PageRequest request) {
         var page = sessions.findAll(request.withSort(SAVED_SESSION_ORDER));
+
         if (page.isEmpty()) {
             return page.map(session -> new SessionWithReputation(session, null));
         }
 
-        var sessionIds = page.getContent().stream().map(GameSession::getId).toList();
-        var latestBySession = observations.findLatestForSessions(sessionIds)
-                .stream()
+        var sessionIds = page.getContent().stream()
+                .map(GameSession::getId)
+                .toList();
+
+        var latestBySession = observations.findLatestForSessions(sessionIds).stream()
                 .collect(Collectors.toMap(ReputationObservation::getSessionId, Function.identity()));
 
         return page.map(session -> new SessionWithReputation(session, latestBySession.get(session.getId())));

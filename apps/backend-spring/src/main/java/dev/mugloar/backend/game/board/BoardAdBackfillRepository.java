@@ -40,15 +40,20 @@ class BoardAdBackfillRepository {
                 join board_snapshot snapshot on snapshot.id = ad.snapshot_id
                 order by snapshot.id, ad.id
                 """, (row, index) -> {
+
             var fields = new BoardAdDecoder.Fields(
-                    row.getString("ad_id"), row.getString("message"), row.getString("difficulty_label")
+                    row.getString("ad_id"),
+                    row.getString("message"),
+                    row.getString("difficulty_label")
             );
+
             var input = new BoardAdNormalization.Input(
                     fields,
                     readMarker(row.getString("marker")),
                     row.getBoolean("encoding_normalized"),
                     row.getString("encoding_original_ad_id")
             );
+
             return new Row(
                     row.getObject("id", UUID.class),
                     row.getObject("session_id", UUID.class),
@@ -71,6 +76,7 @@ class BoardAdBackfillRepository {
                 fields.difficultyLabel(),
                 adId
         );
+
         if (updated != 1) {
             throw new IllegalStateException("Expected to normalize one board ad: " + adId);
         }

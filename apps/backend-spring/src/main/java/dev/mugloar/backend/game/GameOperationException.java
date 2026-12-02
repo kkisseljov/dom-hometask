@@ -2,7 +2,9 @@ package dev.mugloar.backend.game;
 
 import java.util.UUID;
 
-/** A classified game operation failure shared by HTTP handlers and automated play. */
+/**
+ * A classified game operation failure shared by HTTP handlers and automated play.
+ */
 public final class GameOperationException extends RuntimeException {
 
     public enum Code {
@@ -56,6 +58,9 @@ public final class GameOperationException extends RuntimeException {
         return code;
     }
 
+    /**
+     * Returns the recorded attempt ID when a dispatched mutation has an unknown outcome.
+     */
     public UUID attemptId() {
         return attemptId;
     }

@@ -5,12 +5,13 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import dev.mugloar.backend.infrastructure.http.HttpResponse;
 
 record GameExchangeArchiveEntry(
-    String event,
-    @JsonUnwrapped ArchivedGameExchange exchange,
-    @JsonUnwrapped HttpResponse response,
-    @JsonUnwrapped FailedResponseHeaders failedResponseHeaders,
-    @JsonInclude(JsonInclude.Include.NON_NULL) String errorType,
-    String timestamp
+        String event,
+        @JsonUnwrapped ArchivedGameExchange exchange,
+        @JsonUnwrapped HttpResponse response,
+        @JsonUnwrapped FailedResponseHeaders failedResponseHeaders,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String errorType,
+        String timestamp
 ) {
-    record FailedResponseHeaders(int httpStatus, String contentType) {}
+    record FailedResponseHeaders(int httpStatus, String contentType) {
+    }
 }

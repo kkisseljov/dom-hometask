@@ -18,10 +18,26 @@ Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, 
 
 ## Workflow readability
 
+- Put one blank line where the work changes purpose, such as between loading data, validating it, and building a response. Keep a value and its immediate check together. Use the same grouping inside loops and lambdas.
+- When a condition or ternary is hard to scan on one line, break at the logical operators or put each branch on its own line. Keep short expressions together when their parts are easy to read at a glance.
+- When a method makes several passes over a collection, use brief comments to distinguish each pass when the loop headers look alike. For example, `ProfileImport` first reserves external IDs across the batch and then builds the rows with validated IDs.
+- In a formatter's JavaDoc, show a representative rendered value when field order, separators, or escaping matter. For example, document a delivery update as `RESULT DELIVERED order="42" | attempts=1` and check that the example matches the formatter.
 - Qualify enum values at references in workflow code. For example, use `DeliveryOutcome.REJECTED` and `RunStopReason.INTERRUPTED` so the value's role is visible where it is used. An enum switch already identifies the type in its selector, so its case labels may stay unqualified.
 - When a runner grows, give execution, confirmed state transitions, and reporting identifiable owners. For example, `DeliveryRunner` selects a command and decides when to stop, `DeliveryActionExecutor` calls the workflow service, and `DeliveryRunState` applies confirmed results. Build one read-only decision view from run state per arbitration pass. A report that a step was skipped belongs to reporting or progress, with no executable command.
 - Construct a simple result where its fields are known. For example, `new DeliveryResult(DeliveryOutcome.COMPLETED, receiptId)` keeps the outcome and receipt visible. Extract a helper when it owns a shared policy, such as translating a workflow failure into a result.
 - When the same settings travel together through a workflow, give the group a name. For example, pass `DeliveryOptions` and `events` to `run` and `dispatch`. Put the delivery settings in `DeliveryOptions` and keep the event consumer visible at the call site.
+
+In this example, the guard stays next to the value it checks. The blank line marks the start of response mapping.
+
+```java
+var profile = profiles.findById(profileId);
+if (profile.isEmpty()) {
+    return ResponseEntity.notFound().build();
+}
+
+var response = UserProfileResponse.from(profile.get());
+return ResponseEntity.ok(response);
+```
 
 ## Workflow transactions
 

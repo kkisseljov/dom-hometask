@@ -33,13 +33,17 @@ class AutoPlayController {
         return AutoPlayProfileRegistry.keys();
     }
 
-    @PostMapping(value = "/runs", consumes = MediaType.APPLICATION_JSON_VALUE,
-            produces = MediaType.TEXT_PLAIN_VALUE)
+    @PostMapping(
+            value = "/runs",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.TEXT_PLAIN_VALUE
+    )
     ResponseEntity<StreamingResponseBody> run(@RequestBody JsonNode request, HttpServletResponse response) {
         var profileKey = request.path("profile");
         if (!profileKey.isString() || profileKey.asString().isBlank()) {
             throw new InvalidRunRequest("INVALID_REQUEST");
         }
+
         String key = profileKey.asString();
         if (!AutoPlayProfileRegistry.keys().contains(key)) {
             throw new InvalidRunRequest("UNKNOWN_PROFILE");
@@ -47,6 +51,7 @@ class AutoPlayController {
 
         var profile = AutoPlayProfileRegistry.create(key, RandomGenerator.getDefault());
         var options = new AutoPlayRunOptions(profile, AutoPlayRunner.DEFAULT_DELAY, Thread::sleep);
+
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .contentType(new MediaType(MediaType.TEXT_PLAIN, UTF_8))

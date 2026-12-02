@@ -20,6 +20,10 @@ import java.util.UUID;
 import static java.nio.file.StandardOpenOption.APPEND;
 import static java.nio.file.StandardOpenOption.CREATE;
 
+/**
+ * Appends Mugloar exchange events to one NDJSON file per local session.
+ * Each request and its response or transport error share an exchange ID and dispatch order.
+ */
 final class GameExchangeArchive {
 
     private final Path directory;
@@ -31,6 +35,7 @@ final class GameExchangeArchive {
 
     private long nextOrder(UUID sessionId) throws IOException {
         Path file = file(sessionId);
+
         // An interrupted append can leave a partial line. Refuse to append past it.
         try (SeekableByteChannel channel = Files.newByteChannel(file)) {
             long size = channel.size();
@@ -43,6 +48,7 @@ final class GameExchangeArchive {
             if (channel.read(lastByte) != 1 || lastByte.get(0) != '\n') {
                 throw new IOException("Incomplete NDJSON line in " + file);
             }
+
         } catch (NoSuchFileException e) {
             return 1;
         }
@@ -56,6 +62,7 @@ final class GameExchangeArchive {
                 if (entry == null || !entry.isObject()) {
                     throw new IOException("Invalid NDJSON record in " + file);
                 }
+
                 if ("request".equals(entry.path("event").asText())) {
                     JsonNode recordedOrder = entry.path("exchangeOrder");
                     if (!recordedOrder.isIntegralNumber() || recordedOrder.longValue() != order + 1) {
@@ -65,6 +72,7 @@ final class GameExchangeArchive {
                 }
             }
         }
+
         return order + 1;
     }
 
@@ -80,6 +88,7 @@ final class GameExchangeArchive {
             request.gameId(),
             request.snapshotId()
         );
+
         append(
             "request",
             exchange,
@@ -87,6 +96,7 @@ final class GameExchangeArchive {
             null,
             null
         );
+
         return exchange;
     }
 
@@ -105,6 +115,7 @@ final class GameExchangeArchive {
         if (error instanceof HttpBodyReadException bodyError) {
             headers = new FailedResponseHeaders(bodyError.httpStatus(), bodyError.contentType());
         }
+
         append(
             "transport_error",
             exchange,
@@ -129,6 +140,7 @@ final class GameExchangeArchive {
             errorType,
             Instant.now().toString()
         );
+
         Files.createDirectories(directory);
         Files.writeString(
             file(exchange.sessionId()),

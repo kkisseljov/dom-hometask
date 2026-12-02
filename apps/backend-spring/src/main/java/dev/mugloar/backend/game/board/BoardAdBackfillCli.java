@@ -11,11 +11,16 @@ import java.util.stream.Stream;
 
 import static dev.mugloar.backend.game.board.BoardAdNormalization.Status;
 
+/**
+ * Runs the one-off normalization command for ads saved before board capture decoded them.
+ * The command updates saved ads in place and reports skipped rows with their archive references.
+ */
 public final class BoardAdBackfillCli {
 
     private static final String NORMALIZE = "--normalize-encoded-board-ads";
 
-    private BoardAdBackfillCli() {}
+    private BoardAdBackfillCli() {
+    }
 
     public static boolean isRequested(String[] args) {
         return Arrays.asList(args).contains(NORMALIZE);
@@ -30,6 +35,7 @@ public final class BoardAdBackfillCli {
         var forwarded = Arrays.stream(args)
                 .filter(arg -> !NORMALIZE.equals(arg))
                 .filter(arg -> !arg.startsWith("--spring.main.web-application-type"));
+
         var springArgs = Stream.concat(forwarded, Stream.of("--spring.main.web-application-type=none"))
                 .toArray(String[]::new);
 
@@ -49,6 +55,7 @@ public final class BoardAdBackfillCli {
                 result.count(Status.UNSUPPORTED),
                 result.count(Status.COLLIDING)
         );
+
         for (var row : result.skipped()) {
             System.out.printf(
                     "Skipped board ad: boardAdId=%s sessionId=%s snapshotId=%s messagesExchangeId=%s reason=%s%n",
@@ -59,6 +66,7 @@ public final class BoardAdBackfillCli {
                     row.reason()
             );
         }
+
         return 0;
     }
 }

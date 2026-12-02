@@ -19,6 +19,7 @@ final class PurchasePayload {
         if (lives < 0) {
             throw new IllegalArgumentException("Negative upstream lives");
         }
+
         return new GameStats(
                 lives,
                 integer(payload.path("gold"), "gold"),

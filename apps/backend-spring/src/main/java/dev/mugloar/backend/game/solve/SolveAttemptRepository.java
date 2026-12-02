@@ -9,6 +9,7 @@ import java.util.UUID;
 
 public interface SolveAttemptRepository extends JpaRepository<SolveAttempt, UUID> {
 
+    //TODO Consider renaming and reworking JPA specifications, when more filters are needed
     @Query("""
             select attempt from SolveAttempt attempt
             join fetch attempt.boardAd ad

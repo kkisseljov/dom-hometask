@@ -19,6 +19,9 @@ import java.util.UUID;
 import static dev.mugloar.backend.game.GameOperationException.Code.INVALID_REQUEST;
 import static dev.mugloar.backend.game.GameOperationException.Code.UPSTREAM_ERROR;
 
+/**
+ * Captures a Messages response as the session's current notice board.
+ */
 @Service
 @RequiredArgsConstructor
 public class BoardService {
@@ -28,7 +31,11 @@ public class BoardService {
     private final BoardSnapshotRepository snapshots;
     private final BoardAdRepository ads;
 
-    public record NoticeBoard(UUID snapshotId, List<BoardAd> messages) {}
+    /**
+     * Pairs the exact saved snapshot ID with its ads, including the case of an empty board.
+     */
+    public record NoticeBoard(UUID snapshotId, List<BoardAd> messages) {
+    }
 
     /**
      * Captures and selects a board in one transaction. The session row lock stays held until
@@ -50,6 +57,7 @@ public class BoardService {
                     new GameApiSession(session.getId(), session.getPlayMode()),
                     session.getGameId()
             );
+
             UUID exchangeId = result.exchange().exchangeId();
             GameStats stats = session.getStats();
             snapshot = new BoardSnapshot(
@@ -61,6 +69,7 @@ public class BoardService {
                     result.exchange().dispatchOrder(),
                     stats == null ? null : stats.getLevel()
             );
+
             messages = BoardAdPayload.map(result.payload(), snapshot);
         } catch (GameApiException | IllegalArgumentException failure) {
             throw new GameOperationException(UPSTREAM_ERROR, null, failure);
@@ -71,6 +80,7 @@ public class BoardService {
         snapshots.saveAndFlush(snapshot);
         ads.saveAll(messages);
         session.captureBoard(snapshot.getId(), snapshot.getCapturedAt());
+
         return new NoticeBoard(snapshot.getId(), messages);
     }
 }

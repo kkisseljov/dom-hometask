@@ -67,6 +67,7 @@ public final class MugloarClient {
             null,
             null
         );
+
         return executeAndArchive(session, request);
     }
 
@@ -77,6 +78,7 @@ public final class MugloarClient {
             gameId,
             null
         );
+
         return executeAndArchive(session, request);
     }
 
@@ -92,6 +94,7 @@ public final class MugloarClient {
             gameId,
             snapshotId
         );
+
         return executeAndArchive(session, request);
     }
 
@@ -102,6 +105,7 @@ public final class MugloarClient {
             gameId,
             null
         );
+
         return executeAndArchive(session, request);
     }
 
@@ -117,6 +121,7 @@ public final class MugloarClient {
             gameId,
             snapshotId
         );
+
         return executeAndArchive(session, request);
     }
 
@@ -127,6 +132,7 @@ public final class MugloarClient {
             gameId,
             null
         );
+
         return executeAndArchive(session, request);
     }
 
@@ -185,6 +191,7 @@ public final class MugloarClient {
             httpStatus,
             error
         );
+
         try {
             archive.recordTransportError(archived, error);
         } catch (IOException e) {
@@ -197,6 +204,7 @@ public final class MugloarClient {
             archiveFailure.addSuppressed(failure);
             return archiveFailure;
         }
+
         return failure;
     }
 
@@ -206,16 +214,24 @@ public final class MugloarClient {
 
     private static void assertValidBaseUrl(URI baseUrl) {
         String scheme = baseUrl.getScheme();
+
         boolean hasHttpScheme = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
         boolean hasHost = baseUrl.getHost() != null;
         boolean hasDisallowedComponents = baseUrl.getUserInfo() != null
             || baseUrl.getQuery() != null
             || baseUrl.getFragment() != null;
+
         if (!hasHttpScheme || !hasHost || hasDisallowedComponents) {
             throw new IllegalArgumentException("Game API base URL must be an HTTP(S) URL with a host");
         }
     }
 
+    /**
+     * Checks the status and JSON shape after the raw response is archived. Messages and
+     * Shop expect arrays, while the other operations expect objects. Messages also accepts
+     * an object containing a {@code messages} array. Messages and reputation preserve exact
+     * decimal values for encoding markers and measurements.
+     */
     private GameApiResult parse(Operation operation, GameApiExchangeMetadata exchange, HttpResponse response) {
         int status = response.httpStatus();
 

@@ -22,7 +22,9 @@ import static dev.mugloar.backend.game.GameOperationException.Code.SESSION_CLOSE
 import static dev.mugloar.backend.game.GameOperationException.Code.SESSION_NOT_FOUND;
 import static dev.mugloar.backend.game.GameOperationException.Code.UPSTREAM_ERROR;
 
-/** Investigates reputation explicitly and reads committed observations in dispatch order. */
+/**
+ * Investigates reputation explicitly and reads committed observations in dispatch order.
+ */
 @Service
 @RequiredArgsConstructor
 public class ReputationService {
@@ -39,15 +41,20 @@ public class ReputationService {
     @Transactional
     public ReputationObservation investigateReputation(UUID sessionId) {
         var session = sessionLocks.lockActionSession(sessionId, ACTION_IN_PROGRESS);
+
         if (session.getGameId() == null) {
             throw new GameOperationException(SESSION_CLOSED);
         }
 
+        // Attribute the observation to the last locally confirmed turn before dispatch.
         Integer turn = session.getStats() == null ? null : session.getStats().getTurn();
         ReputationObservation observation;
         try {
             var result = client.investigateReputation(
-                    new GameApiSession(sessionId, session.getPlayMode()), session.getGameId());
+                    new GameApiSession(sessionId, session.getPlayMode()),
+                    session.getGameId()
+            );
+
             Instant observedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
             var payload = result.payload();
             observation = new ReputationObservation(
@@ -67,12 +74,15 @@ public class ReputationService {
         return observations.save(observation);
     }
 
-    /** Reads saved observations in a read-only transaction for any known session. */
+    /**
+     * Reads saved observations in dispatch order for any known session.
+     */
     @Transactional(readOnly = true)
     List<ReputationObservation> readReputationHistory(UUID sessionId) {
         if (!sessions.existsById(sessionId)) {
             throw new GameOperationException(SESSION_NOT_FOUND);
         }
+
         return observations.findBySessionIdOrderByExchangeOrderAsc(sessionId);
     }
 

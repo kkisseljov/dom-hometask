@@ -1,3 +1,4 @@
 package dev.mugloar.backend.automation;
 
-record AutoPlayErrorResponse(String code) {}
+record AutoPlayErrorResponse(String code) {
+}

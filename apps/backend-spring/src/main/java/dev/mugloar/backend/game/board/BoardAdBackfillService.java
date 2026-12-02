@@ -6,6 +6,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 
+/**
+ * Applies snapshot normalization to previously saved ads and reports skipped rows.
+ */
 @Service
 class BoardAdBackfillService {
 
@@ -21,6 +24,7 @@ class BoardAdBackfillService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     Result normalize() {
         repository.lockForBackfill();
+
         Map<UUID, List<BoardAdBackfillRepository.Row>> snapshots = new LinkedHashMap<>();
         for (var row : repository.readSnapshotAds()) {
             snapshots.computeIfAbsent(row.snapshotId(), id -> new ArrayList<>()).add(row);
@@ -29,6 +33,7 @@ class BoardAdBackfillService {
         var counts = new EnumMap<BoardAdNormalization.Status, Integer>(BoardAdNormalization.Status.class);
         var skipped = new ArrayList<Skipped>();
 
+        // Check each snapshot for collisions before updating its ads and recording skips.
         for (var rows : snapshots.values()) {
             var inputs = rows.stream()
                     .map(BoardAdBackfillRepository.Row::input)

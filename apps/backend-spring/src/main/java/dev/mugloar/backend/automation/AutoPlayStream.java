@@ -9,7 +9,9 @@ import java.io.OutputStream;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Delivers each formatter message synchronously on the MVC streaming worker. */
+/**
+ * Delivers each formatter message synchronously on the MVC streaming worker.
+ */
 @Component
 @Slf4j
 @RequiredArgsConstructor
@@ -22,6 +24,7 @@ class AutoPlayStream {
         var summary = runner.run(options, event -> {
             String line = formatter.format(event);
             log.info("{}", line);
+
             try {
                 writeLine(output, flush, line);
             } catch (IOException failure) {
@@ -31,9 +34,11 @@ class AutoPlayStream {
 
         String line = formatter.format(summary);
         log.info("{}", line);
+
         if (summary.stopReason() == RunStopReason.CLIENT_DISCONNECTED) {
             return;
         }
+
         try {
             writeLine(output, flush, line);
         } catch (IOException failure) {
@@ -47,6 +52,10 @@ class AutoPlayStream {
         flush.run();
     }
 
+    /**
+     * Flushes the HTTP response after each line. The controller supplies the servlet flush because
+     * the MVC output wrapper can suppress its own flush. An I/O failure during an event stops dispatch.
+     */
     @FunctionalInterface
     interface Flush {
         void run() throws IOException;

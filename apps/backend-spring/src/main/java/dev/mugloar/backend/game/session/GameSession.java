@@ -13,6 +13,9 @@ import lombok.NoArgsConstructor;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Stores the local game identity, last confirmed stats, and current snapshot selections.
+ */
 @Entity
 @Table(name = "game_session")
 @Getter
@@ -66,6 +69,9 @@ public class GameSession {
         lastResponseAt = respondedAt;
     }
 
+    /**
+     * Clears the selection while preserving the saved board for attempt history.
+     */
     public void invalidateBoard() {
         currentBoardId = null;
     }
@@ -80,7 +86,9 @@ public class GameSession {
         lastResponseAt = respondedAt;
     }
 
-    /** Records a closure without changing the last upstream response time. */
+    /**
+     * Records a closure without changing the last upstream response time.
+     */
     void interruptLocally(String reason, Instant closedAt) {
         status = "INTERRUPTED";
         closeReason = reason;

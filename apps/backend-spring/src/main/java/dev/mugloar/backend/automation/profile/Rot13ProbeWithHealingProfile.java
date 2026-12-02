@@ -7,7 +7,9 @@ import dev.mugloar.backend.automation.rules.SolveRandomMission;
 import java.util.List;
 import java.util.random.RandomGenerator;
 
-/** Probes normalized ROT13 missions while retaining healing and random mission selection. */
+/**
+ * Probes normalized ROT13 missions while retaining healing and random mission selection.
+ */
 public final class Rot13ProbeWithHealingProfile {
 
     public static final String KEY = "rot13-probe-with-healing-v1";

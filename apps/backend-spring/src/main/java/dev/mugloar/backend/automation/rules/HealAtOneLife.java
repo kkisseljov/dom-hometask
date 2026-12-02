@@ -8,7 +8,11 @@ import dev.mugloar.backend.automation.decision.DecisionRule;
 
 import java.util.Optional;
 
-/** Prioritizes an affordable healing potion during a one-life episode. */
+/**
+ * Prioritizes an affordable healing potion during a one-life episode.
+ * A rejected potion in the latest observed Buy suppresses the rule while that purchase remains
+ * the latest one at the current life count.
+ */
 public final class HealAtOneLife implements DecisionRule {
 
     private static final String POTION_ID = "hpot";
@@ -18,7 +22,11 @@ public final class HealAtOneLife implements DecisionRule {
     @Override
     public Optional<Decision> propose(DecisionContext context) {
         var purchase = context.lastPurchaseAtCurrentLives();
-        boolean rejectedPotion = purchase != null && !purchase.success() && POTION_ID.equals(purchase.itemId());
+
+        boolean rejectedPotion = purchase != null
+                && !purchase.success()
+                && POTION_ID.equals(purchase.itemId());
+
         if (context.stats().getLives() != 1 || rejectedPotion) {
             return Optional.empty();
         }
@@ -29,7 +37,10 @@ public final class HealAtOneLife implements DecisionRule {
             if (gold < OBSERVED_POTION_PRICE) {
                 return Optional.empty();
             }
-            return Optional.of(new Decision(new CaptureShop(), PRIORITY, "Healing offer needed"));
+
+            return Optional.of(new Decision(
+                    new CaptureShop(), PRIORITY, "Healing offer needed")
+            );
         }
 
         var shop = context.shop().response();

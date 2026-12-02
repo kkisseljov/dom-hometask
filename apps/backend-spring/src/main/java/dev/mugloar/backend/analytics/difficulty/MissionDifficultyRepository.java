@@ -6,6 +6,7 @@ import org.springframework.stereotype.Repository;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+/** Stores and reads difficulty estimates derived from saved boards and Solve attempts. */
 @Repository
 class MissionDifficultyRepository {
 
@@ -15,11 +16,26 @@ class MissionDifficultyRepository {
         this.jdbc = jdbc;
     }
 
-    /** Requires a caller transaction. The catalog write lock lasts through commit and permits ordinary GETs. */
+    /**
+     * Requires a caller transaction. The table lock serializes refreshes until the transaction ends
+     * and permits ordinary reads.
+     */
     void lockForRefresh() {
         jdbc.execute("lock table mission_difficulty in share row exclusive mode");
     }
 
+    /**
+     * Recalculates the catalog in one statement after the caller takes the refresh lock.
+     * <ol>
+     *   <li>{@code eligible_ads} selects plain or successfully normalized ads with a nonblank label.</li>
+     *   <li>{@code labels} combines saved labels and eligible ad labels, including labels without attempts.</li>
+     *   <li>{@code totals} joins attempts by the exact saved ad ID and counts each outcome by label.</li>
+     * </ol>
+     * The final left join keeps every label. Missing counts become zero and the estimate stays null
+     * when there are no known outcomes. The upsert replaces the saved values using one statement timestamp.
+     *
+     * @return the number of catalog rows inserted or updated
+     */
     int replaceEstimates() {
         // Trim Unicode whitespace only to test eligibility. The original label is used for grouping.
         return jdbc.update("""
@@ -62,6 +78,7 @@ class MissionDifficultyRepository {
                 """);
     }
 
+    /** Reads the saved rows in the fixed bytewise order of their original labels. */
     List<MissionDifficulty> findAll() {
         return jdbc.query("""
                 select label, success_count, failure_count, unknown_count, estimated_probability, calculated_at
@@ -69,6 +86,7 @@ class MissionDifficultyRepository {
                 -- The API contract requires bytewise label order across database locales.
                 order by label collate "C"
                 """, (row, index) -> {
+
             var calculatedAt = row.getObject("calculated_at", OffsetDateTime.class);
             return new MissionDifficulty(
                     row.getString("label"),

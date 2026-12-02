@@ -1,18 +1,14 @@
 package dev.mugloar.backend.game.solve;
 
-import dev.mugloar.backend.game.board.BoardAd;
-import dev.mugloar.backend.game.board.BoardAdRepository;
 import dev.mugloar.backend.game.GameApiPayload;
 import dev.mugloar.backend.game.GameOperationException;
+import dev.mugloar.backend.game.board.BoardAd;
+import dev.mugloar.backend.game.board.BoardAdRepository;
 import dev.mugloar.backend.game.session.GameSession;
 import dev.mugloar.backend.game.session.GameSessionLocks;
 import dev.mugloar.backend.game.session.GameSessionRepository;
 import dev.mugloar.backend.game.session.GameStats;
-import dev.mugloar.backend.integration.mugloar.GameApiException;
-import dev.mugloar.backend.integration.mugloar.GameApiExchangeMetadata;
-import dev.mugloar.backend.integration.mugloar.GameApiResult;
-import dev.mugloar.backend.integration.mugloar.GameApiSession;
-import dev.mugloar.backend.integration.mugloar.MugloarClient;
+import dev.mugloar.backend.integration.mugloar.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,9 +17,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static dev.mugloar.backend.game.GameOperationException.Code.*;
 import static dev.mugloar.backend.integration.mugloar.GameApiException.FailureKind.HTTP_STATUS;
 import static dev.mugloar.backend.integration.mugloar.GameApiException.FailureKind.REQUEST_ARCHIVE;
-import static dev.mugloar.backend.game.GameOperationException.Code.*;
 
 /**
  * Submits Solve attempts and reads saved solve history. Spring opens
@@ -39,7 +35,11 @@ public class SolveService {
     private final BoardAdRepository ads;
     private final SolveAttemptRepository attempts;
 
-    public record SolveResult(GameSession session, SolveAttempt attempt) {}
+    /**
+     * Pairs the updated session with the saved attempt for a known outcome.
+     */
+    public record SolveResult(GameSession session, SolveAttempt attempt) {
+    }
 
     /**
      * Holds the advisory and session row locks through transaction completion. A dispatched
@@ -49,17 +49,20 @@ public class SolveService {
     @Transactional(noRollbackFor = GameOperationException.class)
     public SolveResult solve(UUID sessionId, UUID snapshotId, String adId) {
         requireSessionId(sessionId);
+
         if (snapshotId == null || adId == null || adId.isBlank()) {
             throw new GameOperationException(INVALID_REQUEST, "A snapshot and ad are required.");
         }
 
         GameSession session = sessionLocks.lockForAction(sessionId, SOLVE_IN_PROGRESS);
         GameStats before = session.getStats();
+
         if (before == null || before.getLives() == null || before.getLives() <= 0) {
             throw new GameOperationException(SESSION_CLOSED, "This game has no playable lives.");
         }
 
         BoardAd ad = resolveSelectedAd(sessionId, snapshotId, adId);
+
         GameApiResult result;
         try {
             // Legacy snapshots keep their local IDs. The archive always links to the Messages exchange.
@@ -77,6 +80,7 @@ public class SolveService {
             Integer httpStatus = failure.httpStatus();
             boolean upstreamNotFound = failure.kind() == HTTP_STATUS && Integer.valueOf(404).equals(httpStatus);
             var code = upstreamNotFound ? UPSTREAM_NOT_FOUND : UPSTREAM_ERROR;
+
             UUID attemptId = persistUnknownSolve(session, ad, failure.exchange(), httpStatus, code);
             throw new GameOperationException(code, attemptId, failure);
         }
@@ -102,6 +106,7 @@ public class SolveService {
 
         session.invalidateBoard();
         session.applyStats(attempt.getAfter(), Instant.now());
+
         return new SolveResult(session, attempts.save(attempt));
     }
 
@@ -118,6 +123,7 @@ public class SolveService {
             GameOperationException.Code code
     ) {
         session.invalidateBoard();
+
         if (code == UPSTREAM_NOT_FOUND) {
             session.interrupt(code.name(), Instant.now());
         }
@@ -134,14 +140,19 @@ public class SolveService {
                 session.getStats(),
                 null
         ));
+
         return attempt.getId();
     }
 
+    /**
+     * Reads saved Solve attempts for a known session in dispatch order.
+     */
     @Transactional(readOnly = true)
     List<SolveAttempt> readSolveHistory(UUID sessionId) {
         requireSessionId(sessionId);
         sessions.findById(sessionId)
                 .orElseThrow(() -> new GameOperationException(SESSION_NOT_FOUND));
+
         return attempts.findHistory(sessionId);
     }
 

@@ -5,24 +5,28 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 
-import static dev.mugloar.backend.game.GameApiPayload.id;
-import static dev.mugloar.backend.game.GameApiPayload.integer;
-import static dev.mugloar.backend.game.GameApiPayload.text;
+import static dev.mugloar.backend.game.GameApiPayload.*;
 
+/**
+ * Maps an upstream Messages array to ads for one saved board snapshot.
+ */
 final class BoardAdPayload {
 
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
-    private static final TypeReference<Map<String, Object>> AD_FIELDS = new TypeReference<>() {};
 
-    private BoardAdPayload() {}
+    private static final TypeReference<Map<String, Object>> AD_FIELDS = new TypeReference<>() {
+    };
 
+    private BoardAdPayload() {
+    }
+
+    /**
+     * Validates the entire raw board before choosing which ads can be safely normalized.
+     * Preserves each source marker and keeps raw fields when normalization cannot be applied.
+     */
     static List<BoardAd> map(JsonNode payload, BoardSnapshot snapshot) {
         if (!payload.isArray()) {
             throw new IllegalArgumentException("Expected an upstream messages array");
@@ -30,6 +34,8 @@ final class BoardAdPayload {
 
         var rawAds = new ArrayList<RawAd>();
         var adIds = new HashSet<String>();
+
+        // Read ads in upstream order and reject duplicate raw IDs.
         for (JsonNode ad : payload) {
             String adId = id(ad, "adId");
             if (!adIds.add(adId)) {
@@ -38,6 +44,7 @@ final class BoardAdPayload {
 
             Map<String, Object> extraFields = JSON.convertValue(ad, AD_FIELDS);
             extraFields.keySet().removeAll(List.of("adId", "message", "reward", "expiresIn", "probability"));
+
             JsonNode probability = ad.path("probability");
             var rawFields = new BoardAdDecoder.Fields(
                     adId,
@@ -50,6 +57,7 @@ final class BoardAdPayload {
                     false,
                     null
             );
+
             rawAds.add(new RawAd(
                     input,
                     reward(ad.path("reward")),
@@ -61,6 +69,8 @@ final class BoardAdPayload {
         // Validate every raw ID before planning against both the raw IDs and all decoded targets.
         var inputs = rawAds.stream().map(RawAd::input).toList();
         var results = BoardAdNormalization.planSnapshot(inputs);
+
+        // Apply each normalization result to its corresponding raw ad.
         var ads = new ArrayList<BoardAd>(rawAds.size());
         for (int index = 0; index < rawAds.size(); index++) {
             var raw = rawAds.get(index);
@@ -78,6 +88,7 @@ final class BoardAdPayload {
                     normalized ? rawFields.adId() : null
             ));
         }
+
         return List.copyOf(ads);
     }
 
@@ -86,6 +97,7 @@ final class BoardAdPayload {
         if (value.isTextual()) {
             return Integer.parseInt(value.textValue());
         }
+
         return integer(value, "reward");
     }
 
@@ -94,5 +106,6 @@ final class BoardAdPayload {
             int reward,
             int expiresIn,
             Map<String, Object> extraFields
-    ) {}
+    ) {
+    }
 }

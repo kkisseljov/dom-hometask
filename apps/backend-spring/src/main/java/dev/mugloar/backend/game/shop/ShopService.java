@@ -16,11 +16,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
+import static dev.mugloar.backend.game.GameOperationException.Code.UPSTREAM_ERROR;
 import static java.util.stream.Collectors.toMap;
 
-import static dev.mugloar.backend.game.GameOperationException.Code.UPSTREAM_ERROR;
-
-/** Captures shop offers and selects the saved snapshot. */
+/**
+ * Saves current shop offers and links them to the session's selected shop snapshot.
+ */
 @Service
 @RequiredArgsConstructor
 public class ShopService {
@@ -38,6 +39,7 @@ public class ShopService {
     @Transactional
     public ShopResponse captureShop(UUID sessionId) {
         GameSession session = sessionLocks.lockActive(sessionId);
+
         GameApiResult result;
         List<ShopOffer> observedOffers;
         try {
@@ -48,9 +50,11 @@ public class ShopService {
         }
 
         // Insert shared catalog entries in a consistent order across sessions. Display upstream order.
-        observedOffers.stream().sorted(Comparator.comparing(ShopOffer::getItemId)).forEach(offer -> {
-            catalog.insertIfNew(offer.getItemId(), offer.getName(), "New item");
-        });
+        observedOffers.stream()
+                .sorted(Comparator.comparing(ShopOffer::getItemId))
+                .forEach(offer -> {
+                    catalog.insertIfNew(offer.getItemId(), offer.getName(), "New item");
+                });
 
         var stats = session.getStats();
         var snapshot = new ShopSnapshot(
@@ -60,22 +64,32 @@ public class ShopService {
                 stats == null ? null : stats.getTurn(),
                 result.exchange().dispatchOrder()
         );
+
         // The session's new current reference requires the snapshot to exist before dirty checking.
         snapshots.saveAndFlush(snapshot);
         offers.saveAll(observedOffers);
-        var descriptions = catalog.findAllById(observedOffers.stream().map(ShopOffer::getItemId).toList())
+
+        var descriptions = catalog
+                .findAllById(observedOffers.stream()
+                        .map(ShopOffer::getItemId).toList()
+                )
                 .stream()
                 .collect(toMap(
                         ShopItem::getId,
                         ShopItem::getDescription
                 ));
-        var items = observedOffers.stream().map(offer -> new ShopResponse.Item(
-                offer.getItemId(),
-                offer.getName(),
-                offer.getCost(),
-                descriptions.get(offer.getItemId())
-        )).toList();
+
+        var items = observedOffers.stream()
+                .map(offer -> new ShopResponse.Item(
+                        offer.getItemId(),
+                        offer.getName(),
+                        offer.getCost(),
+                        descriptions.get(offer.getItemId())
+                ))
+                .toList();
+
         session.captureShop(snapshot.getId(), snapshot.getCapturedAt());
+
         return new ShopResponse(snapshot.getId(), items);
     }
 }

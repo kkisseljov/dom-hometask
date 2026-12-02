@@ -22,11 +22,13 @@ final class ShopPayload {
 
         var offers = new ArrayList<ShopOffer>();
         var itemIds = new HashSet<String>();
+
         for (JsonNode item : payload) {
             String itemId = id(item, "id");
             if (!itemIds.add(itemId)) {
                 throw new IllegalArgumentException("Duplicate upstream item ID");
             }
+
             offers.add(new ShopOffer(
                     UUID.randomUUID(),
                     snapshotId,
@@ -36,6 +38,7 @@ final class ShopPayload {
                     integer(item.path("cost"), "cost")
             ));
         }
+
         return offers;
     }
 }

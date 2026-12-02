@@ -19,21 +19,15 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestMethod;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.net.URI;
 
 import static dev.mugloar.backend.game.http.GameRequestIds.parseId;
 
 /**
- * Serves the manual game and shop routes. Parses request UUIDs, delegates gameplay to
- * {@link SolveService} and {@link ShopService}, and sets HTTP statuses, headers, and error responses.
+ * Serves manual gameplay routes. Binds inputs, delegates to the gameplay services,
+ * and maps their results to HTTP responses.
  */
 @RestController
 @RequestMapping(GameController.PATH)
@@ -52,6 +46,7 @@ public class GameController {
     @PostMapping("/start")
     ResponseEntity<SessionResponse> start() {
         var session = sessions.startManualGame();
+
         return ResponseEntity.created(URI.create(PATH + "/" + session.getId()))
                 .body(SessionResponse.from(session));
     }
@@ -65,7 +60,9 @@ public class GameController {
                 .body(BoardResponse.from(board));
     }
 
-    // Spring normally routes HEAD to the GET handler, which would capture a board.
+    /**
+     * Rejects HEAD explicitly because Spring MVC would otherwise invoke the board capture GET.
+     */
     @RequestMapping(path = "/{sessionId}/messages", method = RequestMethod.HEAD)
     ResponseEntity<Void> messagesHead() {
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).allow(HttpMethod.GET).build();
@@ -78,6 +75,7 @@ public class GameController {
             @RequestBody SolveRequest request
     ) {
         var result = solves.solve(parseId(sessionId), parseId(request.snapshotId()), adId);
+
         return SolveResponse.from(result.session(), result.attempt());
     }
 
@@ -88,6 +86,9 @@ public class GameController {
                 .body(shop.captureShop(parseId(sessionId)));
     }
 
+    /**
+     * Rejects HEAD explicitly because the shop GET sends an upstream request and saves a snapshot.
+     */
     @RequestMapping(path = "/{sessionId}/shop", method = RequestMethod.HEAD)
     ResponseEntity<Void> shopHead() {
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).allow(HttpMethod.GET).build();
@@ -100,6 +101,7 @@ public class GameController {
             @RequestBody BuyRequest request
     ) {
         var result = purchases.buy(parseId(sessionId), parseId(request.shopSnapshotId()), itemId);
+
         return BuyResponse.from(result.session(), result.attemptId(), result.shoppingSuccess());
     }
 

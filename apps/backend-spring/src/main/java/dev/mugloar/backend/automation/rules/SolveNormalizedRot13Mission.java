@@ -9,7 +9,9 @@ import dev.mugloar.backend.game.board.BoardAd;
 import java.math.BigDecimal;
 import java.util.Optional;
 
-/** Proposes the first normalized ROT13 ad on the current board. */
+/**
+ * Proposes the first normalized ROT13 ad on the current board.
+ */
 public final class SolveNormalizedRot13Mission implements DecisionRule {
 
     private static final int PRIORITY = 15;

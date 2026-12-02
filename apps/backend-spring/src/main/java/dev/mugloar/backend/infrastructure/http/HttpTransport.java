@@ -57,17 +57,27 @@ public final class HttpTransport {
     }
 
     private static byte[] readBody(HttpURLConnection connection, int status, String method) throws IOException {
-        InputStream responseBody = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        InputStream responseBody = status >= 400
+                ? connection.getErrorStream()
+                : connection.getInputStream();
+
         try (responseBody) {
-            byte[] body = responseBody == null ? new byte[0] : responseBody.readAllBytes();
-            boolean hasFixedLengthBody = !"HEAD".equals(method) && status >= 200
-                && status != 204 && status != 304 && connection.getHeaderField("Transfer-Encoding") == null;
+            byte[] body = responseBody == null
+                    ? new byte[0]
+                    : responseBody.readAllBytes();
+
+            boolean hasFixedLengthBody = !"HEAD".equals(method)
+                    && status >= 200
+                    && status != 204
+                    && status != 304
+                    && connection.getHeaderField("Transfer-Encoding") == null;
 
             // A premature EOF on a fixed-length response can be returned as a short read.
             long expectedLength = connection.getContentLengthLong();
             if (hasFixedLengthBody && body.length < expectedLength) {
                 throw new IOException("Incomplete HTTP response body");
             }
+
             return body;
         }
     }
@@ -79,6 +89,7 @@ public final class HttpTransport {
                 if (charset != null) {
                     return charset;
                 }
+
             } catch (IllegalArgumentException ignored) {
                 // Preserve the body even if the server sends an invalid Content-Type.
             }

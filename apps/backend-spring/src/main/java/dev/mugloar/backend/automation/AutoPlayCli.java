@@ -57,6 +57,7 @@ public final class AutoPlayCli {
             err.println(invalid.getMessage());
             return 2;
         }
+
         if (options.profile() == null) {
             AutoPlayProfileRegistry.keys().forEach(out::println);
             return 0;
@@ -64,6 +65,7 @@ public final class AutoPlayCli {
 
         var timestamps = new SimpleModule().addSerializer(Instant.class, ToStringSerializer.instance);
         var json = new ObjectMapper().registerModule(timestamps);
+
         try (var context = new SpringApplicationBuilder(BackendApplication.class)
                 .web(WebApplicationType.NONE)
                 .run(options.springArgs())
@@ -71,6 +73,7 @@ public final class AutoPlayCli {
             var runner = context.getBean(AutoPlayRunner.class);
             var runOptions = new AutoPlayRunOptions(options.profile(), options.delay(), Thread::sleep);
             var formatter = new AutoPlayLineFormatter();
+
             var summary = runner.run(runOptions, event -> {
                 log.info("{}", formatter.format(event));
                 if (event instanceof RunnerEvent.Result result) {
@@ -90,9 +93,12 @@ public final class AutoPlayCli {
     private static Options parse(String[] args) {
         boolean run = false;
         boolean list = false;
+
         String profileKey = null;
         Duration delay = null;
+
         var springArgs = new ArrayList<String>();
+
         for (String arg : args) {
             if (RUN.equals(arg)) {
                 run = true;
@@ -105,7 +111,10 @@ public final class AutoPlayCli {
             } else if (arg.startsWith("--spring.main.web-application-type=")) {
                 // The CLI always uses a non-web context.
                 continue;
-            } else if (arg.startsWith("--") && !arg.startsWith("--profile") && !arg.startsWith("--autoplay")) {
+            } else if (arg.startsWith("--")
+                    && !arg.startsWith("--profile")
+                    && !arg.startsWith("--autoplay")
+            ) {
                 springArgs.add(arg);
             } else {
                 throw new IllegalArgumentException("Invalid or repeated autoplay argument");
@@ -115,11 +124,16 @@ public final class AutoPlayCli {
         if (list && !run && profileKey == null && delay == null) {
             return new Options(null, null, new String[0]);
         }
+
         if (!run || list || profileKey == null || profileKey.isBlank()) {
             throw new IllegalArgumentException("Use --list-autoplay-profiles or --autoplay --profile=<listed-key>.");
         }
+
         var profile = AutoPlayProfileRegistry.create(profileKey, RandomGenerator.getDefault());
-        Duration pause = delay == null ? AutoPlayRunner.DEFAULT_DELAY : delay;
+        Duration pause = delay == null
+                ? AutoPlayRunner.DEFAULT_DELAY
+                : delay;
+
         return new Options(profile, pause, springArgs.toArray(String[]::new));
     }
 
@@ -129,12 +143,14 @@ public final class AutoPlayCli {
     private static Duration parseDelay(String value) {
         try {
             long millis = Long.parseLong(value);
+
             if (millis >= 0) {
                 return Duration.ofMillis(millis);
             }
         } catch (NumberFormatException invalid) {
             // Use the same diagnostic for any invalid delay.
         }
+
         throw new IllegalArgumentException("--autoplay-delay-ms requires a nonnegative integer.");
     }
 
@@ -145,6 +161,7 @@ public final class AutoPlayCli {
         if (!log.isDebugEnabled()) {
             return;
         }
+
         try {
             log.debug("{}", json.writeValueAsString(new Output(type, payload)));
         } catch (JsonProcessingException failure) {

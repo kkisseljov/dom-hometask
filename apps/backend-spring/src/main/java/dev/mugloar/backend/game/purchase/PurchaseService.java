@@ -37,7 +37,11 @@ public class PurchaseService {
     private final ShopOfferRepository offers;
     private final PurchaseAttemptRepository attempts;
 
-    public record BuyResult(GameSession session, UUID attemptId, boolean shoppingSuccess) {}
+    /**
+     * Pairs the updated session with the saved attempt ID and the observed purchase outcome.
+     */
+    public record BuyResult(GameSession session, UUID attemptId, boolean shoppingSuccess) {
+    }
 
     /**
      * Holds the advisory and session row locks through transaction completion. An unknown
@@ -47,9 +51,11 @@ public class PurchaseService {
     @Transactional(noRollbackFor = GameOperationException.class)
     public BuyResult buy(UUID sessionId, UUID snapshotId, String itemId) {
         GameSession session = sessionLocks.lockForAction(sessionId, ACTION_IN_PROGRESS);
+
         if (!snapshotId.equals(session.getCurrentShopId())) {
             throw staleSelection();
         }
+
         ShopOffer offer = offers.findBySnapshotIdAndItemId(snapshotId, itemId)
                 .orElseThrow(PurchaseService::staleSelection);
 
@@ -65,6 +71,7 @@ public class PurchaseService {
             if (failure.kind() == REQUEST_ARCHIVE) {
                 throw new GameOperationException(UPSTREAM_ERROR, null, failure);
             }
+
             throw recordUnknown(session, offer, failure.exchange(), failure.httpStatus(), failure);
         }
 
@@ -86,7 +93,9 @@ public class PurchaseService {
                 null,
                 after
         );
+
         session.applyStats(after, Instant.now());
+
         return new BuyResult(session, attemptId, success);
     }
 
@@ -106,6 +115,7 @@ public class PurchaseService {
                 UPSTREAM_ERROR.name(),
                 null
         );
+
         return new GameOperationException(UPSTREAM_ERROR, attemptId, failure);
     }
 
@@ -120,6 +130,7 @@ public class PurchaseService {
     ) {
         // The board can change after dispatch. Only a successful Shop capture replaces the offers.
         session.invalidateBoard();
+
         return attempts.save(new PurchaseAttempt(
                 UUID.randomUUID(),
                 offer,
@@ -135,11 +146,15 @@ public class PurchaseService {
         )).getId();
     }
 
+    /**
+     * Reads saved Buy attempts for a known session with the offers used at dispatch.
+     */
     @Transactional(readOnly = true)
     List<PurchaseAttempt> readPurchaseHistory(UUID sessionId) {
         if (!sessions.existsById(sessionId)) {
             throw new GameOperationException(SESSION_NOT_FOUND);
         }
+
         return attempts.findHistory(sessionId);
     }
 

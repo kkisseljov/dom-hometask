@@ -7,7 +7,9 @@ import dev.mugloar.backend.automation.decision.DecisionRule;
 import java.util.Optional;
 import java.util.random.RandomGenerator;
 
-/** Proposes a board capture or a random eligible unencoded mission. */
+/**
+ * Proposes a board capture or a random eligible unencoded mission.
+ */
 public record SolveRandomMission(RandomGenerator random) implements DecisionRule {
 
     @Override

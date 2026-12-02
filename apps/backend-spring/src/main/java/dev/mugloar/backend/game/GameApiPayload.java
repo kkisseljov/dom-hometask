@@ -3,10 +3,17 @@ package dev.mugloar.backend.game;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.mugloar.backend.game.session.GameStats;
 
+/**
+ * Reads game fields from Mugloar payloads and validates their JSON types before persistence.
+ */
 public final class GameApiPayload {
 
-    private GameApiPayload() {}
+    private GameApiPayload() {
+    }
 
+    /**
+     * Reads confirmed stats. A missing level on a later action preserves the previous level.
+     */
     public static GameStats stats(JsonNode payload, GameStats previous) {
         int lives = integer(payload.path("lives"), "lives");
         if (lives < 0) {
@@ -17,6 +24,7 @@ public final class GameApiPayload {
         Integer observedLevel = previous != null && level.isMissingNode()
                 ? previous.getLevel()
                 : Integer.valueOf(integer(level, "level"));
+
         return new GameStats(
                 lives,
                 integer(payload.path("gold"), "gold"),
@@ -35,6 +43,9 @@ public final class GameApiPayload {
         return id;
     }
 
+    /**
+     * Checks an ID before it is used as a path segment or stored as text.
+     */
     public static boolean isValidId(String id) {
         return !id.isBlank() && !".".equals(id) && !"..".equals(id) && id.indexOf(0) < 0;
     }
