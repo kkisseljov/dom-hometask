@@ -2,7 +2,8 @@ package dev.mugloar.backend.game;
 
 import java.util.UUID;
 
-public final class GameServiceException extends RuntimeException {
+/** A classified game operation failure shared by HTTP handlers and automated play. */
+public final class GameOperationException extends RuntimeException {
 
     public enum Code {
         INVALID_REQUEST("The game request is invalid."),
@@ -19,24 +20,28 @@ public final class GameServiceException extends RuntimeException {
         Code(String message) {
             this.message = message;
         }
+
+        public String defaultMessage() {
+            return message;
+        }
     }
 
     private final Code code;
     private final UUID attemptId;
 
-    public GameServiceException(Code code) {
+    public GameOperationException(Code code) {
         this(code, null, null);
     }
 
-    public GameServiceException(Code code, String message) {
+    public GameOperationException(Code code, String message) {
         this(code, message, null, null);
     }
 
-    public GameServiceException(Code code, UUID attemptId, Throwable cause) {
-        this(code, code.message, attemptId, cause);
+    public GameOperationException(Code code, UUID attemptId, Throwable cause) {
+        this(code, code.defaultMessage(), attemptId, cause);
     }
 
-    private GameServiceException(
+    private GameOperationException(
             Code code,
             String message,
             UUID attemptId,

@@ -26,6 +26,7 @@ Apply the [repository guidance](../../AGENTS.md) for code readability, verificat
 ## Component contracts
 
 - Use Vue SFCs with `<script setup lang="ts">` and typed props and emits. Keep presentation components small, with inputs that describe what they render and events that describe user intent.
+- Extract a self-contained template section that renders an object or collection into a presentation component. For example, `ProfileCard` renders a profile and `ProfileList` renders a collection of profiles. The parent supplies the data and handles coordination. The extracted component owns its markup, formatting, and local display behavior. Keep individual fields inline.
 - Pass an object when a component renders that object as a whole. For example, `ContactCard` accepts one `Contact` and emits `edit` with its ID. `ContactList` renders the list and forwards the intent. The page coordinates the edit and calls the feature operation. Feature API modules own HTTP calls and response handling.
 - Keep coordination at the nearest owner that has the necessary context. A list can own how it renders its items. A page owns route parameters, loading and error views, and navigation. Put feature-specific state and operations beside the capability that owns them.
 

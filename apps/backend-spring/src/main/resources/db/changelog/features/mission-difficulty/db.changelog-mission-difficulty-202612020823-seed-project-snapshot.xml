@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.31.xsd"
+>
+
+    <changeSet id="202612020823-01-mission-difficulty-seed-project-snapshot" author="codex">
+        <comment>Populate uncalculated difficulty rows with the snapshot from project runs.</comment>
+        <sql>
+            UPDATE mission_difficulty AS difficulty
+            SET success_count = snapshot.success_count,
+                failure_count = snapshot.failure_count,
+                unknown_count = snapshot.unknown_count,
+                estimated_probability = snapshot.estimated_probability,
+                calculated_at = TIMESTAMPTZ '2026-12-02T06:09:45.036373Z'
+            FROM (VALUES
+                ('Gamble', 64, 56, 0, 0.53333333333333333333),
+                ('Hmmm....', 72, 41, 0, 0.63716814159292035398),
+                ('Impossible', 0, 287, 0, 0.00000000000000000000),
+                ('Piece of cake', 296, 83, 0, 0.78100263852242744063),
+                ('Playing with fire', 23, 62, 0, 0.27058823529411764706),
+                ('Quite likely', 117, 42, 0, 0.73584905660377358491),
+                ('Rather detrimental', 28, 51, 0, 0.35443037974683544304),
+                ('Risky', 33, 37, 0, 0.47142857142857142857),
+                ('Suicide mission', 9, 205, 1, 0.04205607476635514019),
+                ('Sure thing', 74, 60, 0, 0.55223880597014925373),
+                ('Walk in the park', 191, 39, 1, 0.83043478260869565217)
+            ) AS snapshot(label, success_count, failure_count, unknown_count, estimated_probability)
+            WHERE difficulty.label = snapshot.label
+                AND difficulty.calculated_at IS NULL;
+        </sql>
+    </changeSet>
+</databaseChangeLog>

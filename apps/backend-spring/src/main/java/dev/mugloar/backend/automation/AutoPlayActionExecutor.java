@@ -3,7 +3,7 @@ package dev.mugloar.backend.automation;
 import dev.mugloar.backend.automation.decision.AutoPlayAction;
 import dev.mugloar.backend.automation.decision.DecisionContext;
 import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
-import dev.mugloar.backend.game.GameServiceException;
+import dev.mugloar.backend.game.GameOperationException;
 import dev.mugloar.backend.game.board.BoardService;
 import dev.mugloar.backend.game.purchase.PurchaseService;
 import dev.mugloar.backend.game.reputation.ReputationService;
@@ -73,7 +73,7 @@ class AutoPlayActionExecutor {
     ) {
         try {
             return workflow.get();
-        } catch (GameServiceException failure) {
+        } catch (GameOperationException failure) {
             var outcome = failure.attemptId() == null
                     ? AutoPlayActionOutcome.FAILED
                     : AutoPlayActionOutcome.UNKNOWN;

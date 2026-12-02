@@ -1,6 +1,6 @@
 package dev.mugloar.backend.game.purchase;
 
-import dev.mugloar.backend.game.GameServiceException;
+import dev.mugloar.backend.game.GameOperationException;
 import dev.mugloar.backend.game.session.GameSession;
 import dev.mugloar.backend.game.session.GameSessionLocks;
 import dev.mugloar.backend.game.session.GameSessionRepository;
@@ -20,10 +20,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-import static dev.mugloar.backend.game.GameServiceException.Code.ACTION_IN_PROGRESS;
-import static dev.mugloar.backend.game.GameServiceException.Code.SESSION_NOT_FOUND;
-import static dev.mugloar.backend.game.GameServiceException.Code.STALE_SELECTION;
-import static dev.mugloar.backend.game.GameServiceException.Code.UPSTREAM_ERROR;
+import static dev.mugloar.backend.game.GameOperationException.Code.ACTION_IN_PROGRESS;
+import static dev.mugloar.backend.game.GameOperationException.Code.SESSION_NOT_FOUND;
+import static dev.mugloar.backend.game.GameOperationException.Code.STALE_SELECTION;
+import static dev.mugloar.backend.game.GameOperationException.Code.UPSTREAM_ERROR;
 import static dev.mugloar.backend.integration.mugloar.GameApiException.FailureKind.REQUEST_ARCHIVE;
 
 /** Buys the selected shop offer and reads saved purchase attempts. */
@@ -44,7 +44,7 @@ public class PurchaseService {
      * outcome commits with the attempt ID before the controller sends the error. A database
      * rollback leaves any exchange already archived available for recovery.
      */
-    @Transactional(noRollbackFor = GameServiceException.class)
+    @Transactional(noRollbackFor = GameOperationException.class)
     public BuyResult buy(UUID sessionId, UUID snapshotId, String itemId) {
         GameSession session = sessionLocks.lockForAction(sessionId, ACTION_IN_PROGRESS);
         if (!snapshotId.equals(session.getCurrentShopId())) {
@@ -63,7 +63,7 @@ public class PurchaseService {
             );
         } catch (GameApiException failure) {
             if (failure.kind() == REQUEST_ARCHIVE) {
-                throw new GameServiceException(UPSTREAM_ERROR, null, failure);
+                throw new GameOperationException(UPSTREAM_ERROR, null, failure);
             }
             throw recordUnknown(session, offer, failure.exchange(), failure.httpStatus(), failure);
         }
@@ -90,7 +90,7 @@ public class PurchaseService {
         return new BuyResult(session, attemptId, success);
     }
 
-    private GameServiceException recordUnknown(
+    private GameOperationException recordUnknown(
             GameSession session,
             ShopOffer offer,
             GameApiExchangeMetadata exchange,
@@ -106,7 +106,7 @@ public class PurchaseService {
                 UPSTREAM_ERROR.name(),
                 null
         );
-        return new GameServiceException(UPSTREAM_ERROR, attemptId, failure);
+        return new GameOperationException(UPSTREAM_ERROR, attemptId, failure);
     }
 
     private UUID saveAttempt(
@@ -138,12 +138,12 @@ public class PurchaseService {
     @Transactional(readOnly = true)
     List<PurchaseAttempt> readPurchaseHistory(UUID sessionId) {
         if (!sessions.existsById(sessionId)) {
-            throw new GameServiceException(SESSION_NOT_FOUND);
+            throw new GameOperationException(SESSION_NOT_FOUND);
         }
         return attempts.findHistory(sessionId);
     }
 
-    private static GameServiceException staleSelection() {
-        return new GameServiceException(STALE_SELECTION, "Refresh the shop before buying this item.");
+    private static GameOperationException staleSelection() {
+        return new GameOperationException(STALE_SELECTION, "Refresh the shop before buying this item.");
     }
 }

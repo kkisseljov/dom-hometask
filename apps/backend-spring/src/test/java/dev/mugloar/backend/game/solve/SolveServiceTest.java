@@ -1,7 +1,7 @@
 package dev.mugloar.backend.game.solve;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.mugloar.backend.game.GameServiceException;
+import dev.mugloar.backend.game.GameOperationException;
 import dev.mugloar.backend.game.board.BoardAd;
 import dev.mugloar.backend.game.board.BoardAdRepository;
 import dev.mugloar.backend.game.board.BoardSnapshot;
@@ -27,7 +27,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
-import static dev.mugloar.backend.game.GameServiceException.Code.*;
+import static dev.mugloar.backend.game.GameOperationException.Code.*;
 import static dev.mugloar.backend.integration.mugloar.GameApiException.FailureKind.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -92,7 +92,7 @@ class SolveServiceTest {
         UUID staleId = UUID.randomUUID();
         when(ads.findSelected(sessionId, staleId, "ad")).thenReturn(Optional.empty());
 
-        var failure = catchThrowableOfType(GameServiceException.class,
+        var failure = catchThrowableOfType(GameOperationException.class,
                 () -> service.solve(sessionId, staleId, "ad"));
 
         assertThat(failure.code()).isEqualTo(STALE_SELECTION);
@@ -130,7 +130,7 @@ class SolveServiceTest {
         assertThat(session.getStats().getScore()).isEqualTo(1000);
         assertThat(session.getStatus()).isEqualTo("ACTIVE");
         assertThat(session.getClosedAt()).isNull();
-        var failure = catchThrowableOfType(GameServiceException.class, () -> service.solve(sessionId, boardId, "ad"));
+        var failure = catchThrowableOfType(GameOperationException.class, () -> service.solve(sessionId, boardId, "ad"));
         assertThat(failure.code()).isEqualTo(SESSION_CLOSED);
         verify(client).solve(apiSession, "upstream", board.getExchangeId(), "ad");
     }
@@ -185,7 +185,7 @@ class SolveServiceTest {
         stubCurrentAd(false);
         stubApiFailure(REQUEST_ARCHIVE, null, null);
 
-        var failure = catchThrowableOfType(GameServiceException.class, () -> service.solve(sessionId, boardId, "ad"));
+        var failure = catchThrowableOfType(GameOperationException.class, () -> service.solve(sessionId, boardId, "ad"));
 
         assertThat(failure.code()).isEqualTo(UPSTREAM_ERROR);
         assertThat(failure.attemptId()).isNull();
@@ -194,10 +194,10 @@ class SolveServiceTest {
         verifyNoInteractions(attempts);
     }
 
-    private void assertUnknownOutcome(GameServiceException.Code code, Integer httpStatus) {
+    private void assertUnknownOutcome(GameOperationException.Code code, Integer httpStatus) {
         var captured = org.mockito.ArgumentCaptor.forClass(SolveAttempt.class);
 
-        var failure = catchThrowableOfType(GameServiceException.class, () -> service.solve(sessionId, boardId, "ad"));
+        var failure = catchThrowableOfType(GameOperationException.class, () -> service.solve(sessionId, boardId, "ad"));
 
         verify(attempts).save(captured.capture());
         SolveAttempt attempt = captured.getValue();

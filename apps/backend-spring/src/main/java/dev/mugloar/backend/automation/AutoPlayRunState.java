@@ -1,9 +1,11 @@
 package dev.mugloar.backend.automation;
 
 import dev.mugloar.backend.analytics.difficulty.MissionDifficulty;
+import dev.mugloar.backend.automation.decision.AutoPlayAction;
 import dev.mugloar.backend.automation.decision.DecisionContext;
 import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
 import dev.mugloar.backend.automation.decision.DecisionContext.ShopCapture;
+import dev.mugloar.backend.game.board.BoardAd;
 import dev.mugloar.backend.game.board.BoardService.NoticeBoard;
 import dev.mugloar.backend.game.reputation.ReputationObservation;
 import dev.mugloar.backend.game.session.GameSession;
@@ -11,6 +13,7 @@ import dev.mugloar.backend.game.session.GameStats;
 import dev.mugloar.backend.game.shop.ShopResponse;
 import lombok.Getter;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -31,6 +34,7 @@ final class AutoPlayRunState {
     private Integer lastBuyDispatchTurn;
     // Keep a list of confirmed attempts if a profile needs to remember several purchases at the same life count.
     private ConfirmedPurchase lastPurchaseAtCurrentLives;
+    @Getter
     private ReputationObservation latestReputation;
     private boolean reputationMeasurementPending;
 
@@ -48,6 +52,46 @@ final class AutoPlayRunState {
     /** Stores the selected board snapshot, including a known empty board. */
     void confirmBoardCapture(NoticeBoard captured) {
         board = captured;
+    }
+
+    /** Projects the newly captured board using the catalog already loaded for this run. */
+    List<RunnerEvent.BoardAdPreview> capturedBoardPreview() {
+        return board.messages().stream()
+                .map(this::preview)
+                .toList();
+    }
+
+    /** Looks up the chosen ad in the exact captured snapshot for decision reporting. */
+    RunnerEvent.BoardAdPreview selectedAdPreview(AutoPlayAction action) {
+        if (!(action instanceof AutoPlayAction.SolveMission solve) || board == null
+                || !board.snapshotId().equals(solve.snapshotId())) {
+            return null;
+        }
+        return board.messages().stream()
+                .filter(ad -> ad.getAdId().equals(solve.adId()))
+                .findFirst()
+                .map(this::preview)
+                .orElse(null);
+    }
+
+    private RunnerEvent.BoardAdPreview preview(BoardAd ad) {
+        return new RunnerEvent.BoardAdPreview(ad.getAdId(), ad.getReward(), savedEstimate(ad), ad.getMessage());
+    }
+
+    private BigDecimal savedEstimate(BoardAd ad) {
+        if (!hasReadableDifficulty(ad)) {
+            return null;
+        }
+        return missionDifficulties.stream()
+                .filter(difficulty -> difficulty.label().equals(ad.getDifficultyLabel()))
+                .findFirst()
+                .map(MissionDifficulty::estimatedProbability)
+                .orElse(null);
+    }
+
+    private static boolean hasReadableDifficulty(BoardAd ad) {
+        var extraFields = ad.getExtraFields();
+        return ad.isEncodingNormalized() || extraFields == null || extraFields.get("encrypted") == null;
     }
 
     /** Stores the shop snapshot with the confirmed turn at capture. */

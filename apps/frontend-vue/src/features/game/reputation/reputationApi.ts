@@ -10,19 +10,24 @@ export interface ReputationObservation {
     underworld: number;
 }
 
-function isObservation(value: Record<string, unknown> | null): value is ReputationObservation & Record<string, unknown> {
-    return typeof value?.observationId === 'string'
-        && Number.isFinite(value.exchangeOrder)
-        && typeof value.observedAt === 'string'
-        && (value.lastKnownTurn === null || Number.isFinite(value.lastKnownTurn))
-        && Number.isFinite(value.people)
-        && Number.isFinite(value.state)
-        && Number.isFinite(value.underworld);
+export function isReputationObservation(value: unknown): value is ReputationObservation {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+
+    const observation = value as Record<string, unknown>;
+    return typeof observation.observationId === 'string'
+        && Number.isFinite(observation.exchangeOrder)
+        && typeof observation.observedAt === 'string'
+        && (observation.lastKnownTurn === null || Number.isFinite(observation.lastKnownTurn))
+        && Number.isFinite(observation.people)
+        && Number.isFinite(observation.state)
+        && Number.isFinite(observation.underworld);
 }
 
 export async function readReputationHistory(id: string, signal: AbortSignal): Promise<ReputationObservation[]> {
     const body = await requestGame(gamePath(id, 'reputation/history'), { signal, cache: 'no-store' }, 200);
-    if (!Array.isArray(body) || !body.every(isObservation)) {
+    if (!Array.isArray(body) || !body.every(isReputationObservation)) {
         throw new Error('Spring returned invalid reputation history.');
     }
     return body;
@@ -30,7 +35,7 @@ export async function readReputationHistory(id: string, signal: AbortSignal): Pr
 
 export async function investigateReputation(id: string, signal: AbortSignal): Promise<ReputationObservation> {
     const body = await requestGame(gamePath(id, 'investigate/reputation'), { method: 'POST', signal }, 200);
-    if (!isObservation(body)) {
+    if (!isReputationObservation(body)) {
         throw new Error('Spring returned an invalid reputation observation.');
     }
     return body;

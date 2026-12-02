@@ -1,4 +1,8 @@
 spring:
+  mvc:
+    async:
+      # Autoplay runs can exceed the servlet container's default async timeout.
+      request-timeout: -1ms
   datasource:
     url: jdbc:postgresql://127.0.0.1:${POSTGRES_PORT:5432}/mugloar
     username: mugloar

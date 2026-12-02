@@ -18,7 +18,7 @@ FROM solve_attempt attempt
 JOIN board_ad ad ON ad.id = attempt.board_ad_id
 JOIN board_snapshot board ON board.id = ad.snapshot_id
 JOIN game_session session ON session.id = board.session_id
-WHERE session.strategy_version = 'rot13-probe-with-healing-v1'
+WHERE session.profile_version = 'rot13-probe-with-healing-v1'
     AND ad.encoding_normalized
     AND ad.extra_fields -> 'encrypted' = '2'::jsonb
 ORDER BY session.id, attempt.exchange_order;

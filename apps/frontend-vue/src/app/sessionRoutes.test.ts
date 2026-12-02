@@ -29,7 +29,20 @@ function startedResponse() {
 }
 
 describe('shared navigation', () => {
-    it('opens Home and both placeholders without sending requests', async () => {
+    it('reads History on navigation and direct entry and keeps Home request-free', async () => {
+        const historyRequests: string[] = [];
+        const emptySavedPage = {
+            items: [],
+            page: 0,
+            size: 20,
+            totalElements: 0,
+            totalPages: 0,
+        };
+        const emptySavedSessionsHandler = http.get(gamesUrl, ({ request }) => {
+            historyRequests.push(request.url);
+            return HttpResponse.json(emptySavedPage);
+        });
+        server.use(emptySavedSessionsHandler);
         const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
         // Verify the shared navigation and follow History back to Home.
@@ -42,25 +55,25 @@ describe('shared navigation', () => {
         ];
         expect(links).toEqual(expectedLinks);
         expect(wrapper.get('nav a[aria-current="page"]').text()).toBe('Home');
+        expect(fetchSpy).not.toHaveBeenCalled();
         await wrapper.get('nav a[href="/history"]').trigger('click');
-        await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('History'));
+        await vi.waitFor(() => expect(wrapper.get('[role="status"]').text()).toBe('No sessions have been saved.'));
+        expect(wrapper.find('table').exists()).toBe(false);
+        expect(wrapper.findAll('[aria-label="Saved session pagination"] button[disabled]')).toHaveLength(2);
         expect(router.currentRoute.value.path).toBe('/history');
         expect(wrapper.get('nav a[aria-current="page"]').text()).toBe('History');
         await wrapper.get('nav a[href="/"]').trigger('click');
         await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Dragons of Mugloar'));
 
-        // Follow the separate automated-play link and open both placeholder URLs directly.
-        const autoplay = wrapper.get('main a[href="/autoplay"]');
-        expect(autoplay.text()).toBe('Automated play');
-        await autoplay.trigger('click');
-        await vi.waitFor(() => expect(wrapper.get('h1').text()).toBe('Automated play'));
-        expect(router.currentRoute.value.path).toBe('/autoplay');
+        // Direct entry and a fresh mount at the same URL each read page zero.
         const directHistory = await openApp('/history');
-        const directAutoplay = await openApp('/autoplay');
-        expect(directHistory.wrapper.get('h1').text()).toBe('History');
-        expect(directAutoplay.wrapper.get('h1').text()).toBe('Automated play');
-        await flushPromises();
-        expect(fetchSpy).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(directHistory.wrapper.text()).toContain('No sessions have been saved.'));
+        directHistory.wrapper.unmount();
+        const reloaded = await openApp('/history');
+        await vi.waitFor(() => expect(reloaded.wrapper.text()).toContain('No sessions have been saved.'));
+        const initialUrl = gamesUrl + '?page=0&size=20';
+        expect(historyRequests).toEqual([ initialUrl, initialUrl, initialUrl ]);
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
     });
 });
 

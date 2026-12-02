@@ -17,24 +17,25 @@ Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker runn
 .\mvnw.cmd clean test
 ```
 
-Expect 101 passing tests. Testcontainers starts a fresh `postgres:17.12` container per PostgreSQL suite, chooses the JDBC port and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
+Expect 116 passing tests. Testcontainers starts fresh `postgres:17.12` containers, chooses the JDBC ports and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
 For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Set the working directory to `apps/backend-spring` so the autoplay suite can read the verification SQL. Leave database environment variables unset and run the JUnit configuration.
 
-The [startup test](src/test/java/dev/mugloar/backend/persistence/LiquibaseChangelogPostgresTest.java) starts Spring twice against the same database. It checks the initially empty public schema and compares Liquibase history, including checksums, after restart. Expect Hibernate validation on both starts, twelve Liquibase changesets on startup, and zero on restart.
+The [startup suite](src/test/java/dev/mugloar/backend/persistence/LiquibaseChangelogPostgresTest.java) verifies a clean install of 14 Liquibase changesets and upgrades from 12 and 13 changesets. The pre-rename upgrade preserves profile keys and nulls when the session column becomes `profile_version`. The pre-snapshot upgrade populates uncalculated seed rows and preserves local calculations. Each case validates the Hibernate mapping at startup and checks that a restart leaves Liquibase history, including checksums, unchanged.
 
 Each HTTP suite uses a unique schema and starts its own Spring application on an ephemeral loopback port. Gameplay uses a mocked upstream client and verifies committed state independently of HTTP requests. The reputation archive scenario delegates to a real client pointed at a loopback stub.
 
-Run all five PostgreSQL HTTP suites with the selector below, or use one class name to run that suite independently.
+Run the PostgreSQL HTTP suites with the selector below, or use one class name to run that suite independently.
 
 - [Session and board](src/test/java/dev/mugloar/backend/game/SessionBoardPostgresTest.java)
+- [Saved session pagination](src/test/java/dev/mugloar/backend/game/SavedSessionHistoryPostgresTest.java)
 - [Solve and history](src/test/java/dev/mugloar/backend/game/SolvePostgresTest.java)
 - [Shop and purchase history](src/test/java/dev/mugloar/backend/game/ShopPurchasePostgresTest.java)
 - [Reputation and observation history](src/test/java/dev/mugloar/backend/game/ReputationPostgresTest.java)
 - [Shared action contention](src/test/java/dev/mugloar/backend/game/GameActionContentionPostgresTest.java)
 
 ```powershell
-.\mvnw.cmd "-Dtest=SessionBoardPostgresTest,SolvePostgresTest,ShopPurchasePostgresTest,ReputationPostgresTest,GameActionContentionPostgresTest" test
+.\mvnw.cmd "-Dtest=SessionBoardPostgresTest,SavedSessionHistoryPostgresTest,SolvePostgresTest,ShopPurchasePostgresTest,ReputationPostgresTest,GameActionContentionPostgresTest" test
 ```
 
 ## Encoded board ad backfill
@@ -57,7 +58,9 @@ The saved local ad UUID and its Solve attempt links are retained. Solve History 
 
 ## Mission difficulty catalog
 
-With PostgreSQL running, refresh the saved estimates from committed Solve attempts.
+On startup, Liquibase fills uncalculated seed rows with a bundled snapshot from project runs and preserves any existing calculations. The server exposes the saved catalog at `GET /api/v1/analytics/mission-difficulties` under the [mission difficulty HTTP contract](../../DOMAIN.md#mission-difficulty-http-contract). The GET reads the latest committed calculation.
+
+With PostgreSQL running, use `--refresh-mission-difficulty` to recompute the catalog from local committed Solve attempts. This can replace the bundled estimates.
 
 ```powershell
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--refresh-mission-difficulty"
@@ -65,7 +68,7 @@ With PostgreSQL running, refresh the saved estimates from committed Solve attemp
 
 Refresh discovers nonblank labels on plain and successfully normalized ads, including labels with no attempts. Each outcome is attributed through the exact saved ad UUID and grouped by its stored label. Ads that remain encoded are excluded from discovery and counting. The estimate uses successes and failures, with unknown outcomes reported as a separate count.
 
-The command runs in a non-web context and reports the number of labels after the refresh commits. A failure exits nonzero. Run it separately from autoplay. The server exposes the saved catalog at `GET /api/v1/analytics/mission-difficulties` under the [mission difficulty HTTP contract](../../DOMAIN.md#mission-difficulty-http-contract). The GET reads the latest committed calculation. Before the first refresh, the seed counts are zero and estimates and timestamps are null.
+The command runs in a non-web context and reports the number of labels after the refresh commits. A failure exits nonzero. Run it separately from autoplay.
 
 Run the focused refresh, HTTP, and migration restart checks from the same directory.
 
@@ -118,12 +121,34 @@ This profile uses the same healing rule and favors eligible unencoded ads with t
 
 For every profile, the runner reads the saved difficulty catalog once under the run lease after Start commits and before the first decision. An empty catalog allows play. A failed Start skips the read. If the read fails, the CLI exits with status 1 and reports `MISSION_DIFFICULTY_READ_FAILED`, the saved session ID, and the confirmed Start stats in the usual summary. Start is the only upstream call in that case.
 
-The CLI emits JSON action and summary lines alongside Spring and Maven logs. The summary reports the saved session ID when available, the stop reason, final confirmed stats, and the first confirmed turn at or above 1,000 points. Running out of lives or eligible missions exits successfully, including below 1,000. An execution failure exits nonzero. The Maven and IntelliJ launch instructions use the root `.game-exchanges` directory for both manual and automated sessions. The NDJSON `playMode` field identifies the mode.
+The CLI logs a saved `START`, each winning `DECISION` before dispatch, and each confirmed `RESULT` at INFO. The session ID appears on `START` and `SUMMARY`. Board lines omit stats and reputation. A board result uses `ID`, `M`, `R`, and `E` for the ad ID, a mission preview of at most 10 characters, advertised reward, and saved probability rounded to two decimal places. Ads are separated by ` | `. `E=unknown` covers unavailable estimates and ads that remain encoded. The final autoplay message begins with `SUMMARY ` and contains the saved session ID when available, the stop reason, final confirmed stats, and the first confirmed turn at or above 1,000 points. Running out of lives or eligible missions exits successfully, including below 1,000. An execution failure exits nonzero. The Maven and IntelliJ launch instructions use the root `.game-exchanges` directory for both manual and automated sessions. The NDJSON `playMode` field identifies the mode.
+
+Action lines show details before ` | ` and the confirmed stats. `DECISION` includes the reason, and `RESULT` includes the outcome and any error. Displayed reputation uses up to two decimal places. Enable the CLI logger at DEBUG to include the legacy JSON action and summary envelopes with the original precision.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=random-with-healing-v1 --logging.level.dev.mugloar.backend.automation.AutoPlayCli=DEBUG"
+```
 
 The focused automation suites exercise the profile, the CLI, and the real gameplay workflows with Testcontainers PostgreSQL and a loopback upstream.
 
 ```powershell
 .\mvnw.cmd "-Dtest=AutoPlayProfileTest,AutoPlayCliTest,AutoPlayPostgresTest,ReputationPostgresTest" test
+```
+
+### Automated play HTTP stream
+
+`GET /api/v1/autoplay/profiles` lists profile keys. With Spring and PostgreSQL running, launch a profile and display each line as it arrives.
+
+```powershell
+'{"profile":"random-with-healing-v1"}' | curl.exe -N -H "Content-Type: application/json" --data-binary "@-" http://localhost:8080/api/v1/autoplay/runs
+```
+
+A valid run returns a UTF-8 plain-text stream with `Cache-Control: no-store`. Read through the terminal `SUMMARY ` line for the final outcome. A competing launch returns a single `RUN_IN_PROGRESS` summary. A response that ends before `SUMMARY ` is incomplete.
+
+The stream uses Spring Boot's MVC application task executor. The MVC async request timeout is disabled by default so a long run can continue while the connection stays open. Individual upstream requests still use the configured game API timeouts. The runner observes a client disconnect when a write or flush fails. It records any still-active session as interrupted under the shared run lease before allowing another launch.
+
+```powershell
+.\mvnw.cmd "-Dtest=AutoPlayStreamPostgresTest,AutoPlayPostgresTest,AutoPlayCliTest,AutoPlayLineFormatterTest" test
 ```
 
 ### Automated reputation
@@ -170,6 +195,10 @@ The [session](src/test/java/dev/mugloar/backend/game/session/GameSessionServiceT
 ```powershell
 .\mvnw.cmd "-Dtest=GameSessionServiceTest,BoardServiceTest,SolveServiceTest" test
 ```
+
+## Saved session history
+
+`GET /api/v1/games?page=0&size=20` reads one row per saved session and includes its latest successful reputation observation by exchange order, or null. The default page is 0 and the default size is 20. Sizes range from 1 through 100, and `page × size` must be at most 2147483647. Order is descending by last confirmed response time with nulls last, then descending by session UUID. A valid page beyond the available rows returns empty items and the actual totals. See the [saved sessions contract](../../DOMAIN.md#list-saved-sessions) for fields and validation.
 
 ## Shop and purchase history
 

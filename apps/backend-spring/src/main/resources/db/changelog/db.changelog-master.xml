@@ -25,4 +25,10 @@
     <include file="features/game-history/db.changelog-game-history-202612011100-track-board-ad-normalization.xml"
              relativeToChangelogFile="true"
     />
+    <include file="features/game-history/db.changelog-game-history-202612020436-rename-profile-version.xml"
+             relativeToChangelogFile="true"
+    />
+    <include file="features/mission-difficulty/db.changelog-mission-difficulty-202612020823-seed-project-snapshot.xml"
+             relativeToChangelogFile="true"
+    />
 </databaseChangeLog>

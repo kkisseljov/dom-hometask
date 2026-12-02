@@ -1,6 +1,7 @@
 package dev.mugloar.backend.game.session;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.mugloar.backend.game.reputation.ReputationObservationRepository;
 import dev.mugloar.backend.integration.mugloar.GameApiExchangeMetadata;
 import dev.mugloar.backend.integration.mugloar.GameApiResult;
 import dev.mugloar.backend.integration.mugloar.GameApiSession;
@@ -22,6 +23,7 @@ class GameSessionServiceTest {
 
     @Mock private MugloarClient client;
     @Mock private GameSessionRepository sessions;
+    @Mock private ReputationObservationRepository observations;
     private final GameApiExchangeMetadata exchange = new GameApiExchangeMetadata(UUID.randomUUID(), 3);
 
     @Test
@@ -31,7 +33,7 @@ class GameSessionServiceTest {
                 """));
         when(sessions.save(any())).thenAnswer(call -> call.getArgument(0));
 
-        GameSession started = new GameSessionService(client, sessions).startManualGame();
+        GameSession started = new GameSessionService(client, sessions, observations).startManualGame();
 
         verify(client).start(new GameApiSession(started.getId(), "MANUAL"));
         assertThat(started.getStartExchangeId()).isEqualTo(exchange.exchangeId());

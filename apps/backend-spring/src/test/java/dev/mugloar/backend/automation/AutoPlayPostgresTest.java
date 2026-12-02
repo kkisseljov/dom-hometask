@@ -15,10 +15,14 @@ import dev.mugloar.backend.BackendApplication;
 import dev.mugloar.backend.game.session.GameSessionRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -48,6 +52,7 @@ import static dev.mugloar.backend.automation.RunnerEventKind.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+@ExtendWith(OutputCaptureExtension.class)
 class AutoPlayPostgresTest {
 
     private static final String BOARD = """
@@ -84,6 +89,12 @@ class AutoPlayPostgresTest {
     private static PostgreSQLContainer postgres;
     private static HttpServer upstream;
     private static ConfigurableApplicationContext context;
+    private CapturedOutput console;
+
+    @BeforeEach
+    void captureConsole(CapturedOutput output) {
+        console = output;
+    }
 
     @BeforeAll
     static void startApplication() throws Exception {
@@ -169,7 +180,7 @@ class AutoPlayPostgresTest {
         UUID id = summary.sessionId();
         var saved = context.getBean(GameSessionRepository.class).findById(id).orElseThrow();
         assertThat(saved.getPlayMode()).isEqualTo("AUTOMATED");
-        assertThat(saved.getStrategyVersion()).isEqualTo("random-with-shop-v2");
+        assertThat(saved.getProfileVersion()).isEqualTo("random-with-shop-v2");
         assertThat(saved.getStats().getLives()).isZero();
         assertThat(saved.getStats().getTurn()).isEqualTo(18);
         assertThat(saved.getStats().getScore()).isEqualTo(1_100);
@@ -259,12 +270,37 @@ class AutoPlayPostgresTest {
         prepare(replies);
         var random = RandomGenerator.getDefault();
         var profile = new AutoPlayProfile("mission-only", List.of(new SolveRandomMission(random)));
-        var events = new ArrayList<RunnerActionEvent>();
+        var published = new ArrayList<String>();
+        var runner = context.getBean(AutoPlayRunner.class);
 
-        var summary = run(profile, FAST_DELAY, delay -> {}, events::add);
+        // Check the upstream request count and independently read saved stats at each callback.
+        var summary = runner.run(new AutoPlayRunOptions(profile, FAST_DELAY, delay -> {}), event -> {
+            switch (event) {
+                case RunnerEvent.Decision decision -> {
+                    var kind = RunnerEventKind.forAction(decision.action());
+                    assertThat(decision.stats().getTurn()).isEqualTo(5);
+                    published.add("decision " + kind + " requests=" + requestsSeen());
+                }
+                case RunnerEvent.Result result -> {
+                    var payload = result.payload();
+                    var saved = context.getBean(GameSessionRepository.class).findById(payload.sessionId())
+                            .orElseThrow();
+                    assertThat(saved.getStats().getTurn()).isEqualTo(payload.stats().getTurn());
+                    published.add("result " + payload.action() + " requests=" + requestsSeen());
+                }
+            }
+        });
 
+        // The Solve decision precedes dispatch, and its result sees the committed next turn.
         assertRequests(replies);
-        assertThat(events).extracting(RunnerActionEvent::action).containsExactly(START, CAPTURE_BOARD, SOLVE);
+        assertThat(published).containsExactly(
+                "result START requests=1",
+                "decision CAPTURE_BOARD requests=1",
+                "result CAPTURE_BOARD requests=2",
+                "decision SOLVE requests=2",
+                "result SOLVE requests=3"
+        );
+        assertThat(summary.stats().getTurn()).isEqualTo(6);
         assertThat(summary.profile()).isEqualTo("mission-only");
         assertThat(summary.stopReason()).isEqualTo(NO_LIVES);
     }
@@ -437,7 +473,7 @@ class AutoPlayPostgresTest {
         // Link archived selections and committed attempts to the exact captured offers and board.
         UUID id = UUID.fromString(summary.required("sessionId").asText());
         var saved = context.getBean(GameSessionRepository.class).findById(id).orElseThrow();
-        assertThat(saved.getStrategyVersion()).isEqualTo("random-with-healing-v1");
+        assertThat(saved.getProfileVersion()).isEqualTo("random-with-healing-v1");
         var archived = archiveRequests(id);
         assertThat(archived).hasSize(7);
         UUID shopId = UUID.fromString(exchangeId(archived.get(3)));
@@ -562,7 +598,7 @@ class AutoPlayPostgresTest {
         assertThat(normal.path("profile").asText()).isEqualTo("random-with-shop-v2");
         UUID sessionId = UUID.fromString(normal.required("sessionId").asText());
         var saved = context.getBean(GameSessionRepository.class).findById(sessionId).orElseThrow();
-        assertThat(saved.getStrategyVersion()).isEqualTo("random-with-shop-v2");
+        assertThat(saved.getProfileVersion()).isEqualTo("random-with-shop-v2");
         assertThat(jdbc().queryForMap("""
                 select ad_id, encoding_normalized, extra_fields ->> 'encrypted' as marker
                 from board_ad where snapshot_id = ?
@@ -585,6 +621,66 @@ class AutoPlayPostgresTest {
     }
 
     @Test
+    void cliShowsTheSameReadableRunAtInfoAndDebug() throws Exception {
+        var replies = List.of(
+                start(1, 0, 0, 0),
+                board("""
+                        [{"adId":"mission","message":"Help\\nWith a very long mission description that keeps going \
+                        past the limit","reward":9,"expiresIn":5}]
+                        """),
+                solve(200, solvePayload(false, 0, 0, 0, 1))
+        );
+        String profile = "random-with-healing-v1";
+
+        // Default output gives one board line and one terminal summary without legacy envelopes.
+        prepare(replies);
+        int offset = console.getOut().length();
+        assertThat(runCli(profile)).isZero();
+        assertRequests(replies);
+        String info = console.getOut().substring(offset);
+        assertThat(info).doesNotContain("{\"type\":\"action\"", "{\"type\":\"summary\"");
+        var lines = readableLines(info);
+        assertThat(lines).hasSize(6);
+        assertThat(lines.get(0)).startsWith("START profile=" + profile)
+                .contains(" session=")
+                .endsWith("turn=0 lives=1 gold=0 score=0 reputation=unknown");
+        assertThat(lines.get(1)).startsWith("DECISION CAPTURE_BOARD ")
+                .doesNotContain("turn=", "lives=", "gold=", "score=", "reputation=");
+        assertThat(lines.get(2)).startsWith("RESULT CAPTURE_BOARD COMPLETED ")
+                .doesNotContain("turn=", "lives=", "gold=", "score=", "reputation=")
+                .endsWith("ads=[ID=\"mission\", M=\"Help Wi...\", R=9, E=unknown]");
+        assertThat(lines.get(3)).startsWith("DECISION SOLVE ad=\"mission\" R=9 E=unknown reason=")
+                .contains(" | turn=0 lives=1");
+        assertThat(lines.get(4)).startsWith("RESULT SOLVE REJECTED ad=\"mission\" | turn=1 lives=0")
+                .doesNotContain("reason=");
+        assertThat(lines.subList(1, 5)).allSatisfy(line -> assertThat(line).doesNotContain(" session="));
+        var summary = JSON.readTree(lines.getLast().substring("SUMMARY ".length()));
+        assertThat(summary.required("stopReason").asText()).isEqualTo("NO_LIVES");
+        assertThat(summary.required("firstTargetTurn").isNull()).isTrue();
+
+        // DEBUG adds the old payloads while preserving dispatch, exit status, and readable lines.
+        prepare(replies);
+        offset = console.getOut().length();
+        var legacy = new ByteArrayOutputStream();
+        assertThat(runCli(legacy, profile)).isZero();
+        assertRequests(replies);
+        var legacySummary = outputSummary(legacy);
+        var debugLines = readableLines(console.getOut().substring(offset));
+        String debugSession = legacySummary.required("sessionId").asText();
+        String infoSession = summary.required("sessionId").asText();
+        assertThat(debugLines.stream().map(line -> line.replace(debugSession, infoSession)))
+                .containsExactlyElementsOf(lines);
+        assertThat(JSON.readTree(debugLines.getLast().substring("SUMMARY ".length()))).isEqualTo(legacySummary);
+        assertThat(legacy.toString(UTF_8).lines()).hasSize(4);
+    }
+
+    private static List<String> readableLines(String console) {
+        return console.lines()
+                .filter(line -> line.matches("^(START|DECISION|RESULT|SUMMARY) .*"))
+                .toList();
+    }
+
+    @Test
     void estimatedCliHealsThenSolvesTheMissionWithHighestExpectedReward() throws Exception {
         // Seed a 90 versus 80 expected reward so the higher advertised reward loses.
         jdbc().update("""
@@ -604,7 +700,9 @@ class AutoPlayPostgresTest {
                               {"adId":"likely","message":"Likely","reward":100,"expiresIn":5,
                                "probability":"Test likely"},
                               {"adId":"risky","message":"Risky","reward":200,"expiresIn":5,
-                               "probability":"Test risky"}
+                               "probability":"Test risky"},
+                              {"adId":"opaque","message":"Opaque","reward":1000,"expiresIn":5,
+                               "probability":"Test likely","encrypted":99}
                             ]
                             """),
                     new Reply("POST /game/solve/likely", 200, solvePayload(false, 0, 0, 0, 2))
@@ -612,7 +710,14 @@ class AutoPlayPostgresTest {
             prepare(replies);
             var output = new ByteArrayOutputStream();
 
+            int offset = console.getOut().length();
             assertThat(runCli(output, ESTIMATED_PROFILE)).isZero();
+            assertThat(console.getOut().substring(offset)).contains(
+                    "ads=[ID=\"likely\", M=\"Likely\", R=100, E=0.90"
+                            + " | ID=\"risky\", M=\"Risky\", R=200, E=0.40"
+                            + " | ID=\"opaque\", M=\"Opaque\", R=1000, E=unknown]",
+                    "DECISION SOLVE ad=\"likely\" R=100 E=0.90 reason="
+            );
             assertRequests(replies);
 
             assertCommittedHealingAndSolve(output, ESTIMATED_PROFILE, "likely");
@@ -744,7 +849,7 @@ class AutoPlayPostgresTest {
                 .containsEntry("success", null));
 
         // The same normalized attempt drops out when its session belongs to another profile.
-        assertThat(jdbc().update("update game_session set strategy_version = ? where id = ?",
+        assertThat(jdbc().update("update game_session set profile_version = ? where id = ?",
                 RandomWithHealingProfile.KEY, sessionId)).isEqualTo(1);
         assertThat(rot13Attempts(sessionId)).isEmpty();
     }
@@ -797,7 +902,7 @@ class AutoPlayPostgresTest {
 
                 UUID id = UUID.fromString(summary.required("sessionId").asText());
                 var saved = sessions.findById(id).orElseThrow();
-                assertThat(saved.getStrategyVersion()).isEqualTo(key);
+                assertThat(saved.getProfileVersion()).isEqualTo(key);
                 assertThat(saved.getStats().getTurn()).isEqualTo(4);
                 assertThat(sessions.count()).isEqualTo(before + 1);
             }
@@ -829,7 +934,7 @@ class AutoPlayPostgresTest {
         assertThat(summary.required("stopReason").asText()).isEqualTo("NO_LIVES");
         UUID id = UUID.fromString(summary.required("sessionId").asText());
         var saved = context.getBean(GameSessionRepository.class).findById(id).orElseThrow();
-        assertThat(saved.getStrategyVersion()).isEqualTo(profile);
+        assertThat(saved.getProfileVersion()).isEqualTo(profile);
         assertThat(saved.getStats().getLives()).isZero();
 
         // Link each archived mutation to the preceding capture and its exact saved selection.
@@ -990,7 +1095,7 @@ class AutoPlayPostgresTest {
         assertThat(summary.required("stats").required("turn").asInt()).isEqualTo(finalTurn);
         UUID sessionId = UUID.fromString(summary.required("sessionId").asText());
         var saved = context.getBean(GameSessionRepository.class).findById(sessionId).orElseThrow();
-        assertThat(saved.getStrategyVersion()).isEqualTo(summary.required("profile").asText());
+        assertThat(saved.getProfileVersion()).isEqualTo(summary.required("profile").asText());
         assertThat(JSON.<JsonNode>valueToTree(saved.getStats())).isEqualTo(summary.required("stats"));
 
         // Every successful event must match a committed row and its archive exchange.
@@ -1066,10 +1171,20 @@ class AutoPlayPostgresTest {
                 """.formatted(EXACT_PEOPLE, EXACT_STATE));
     }
 
-    private static int runCli(ByteArrayOutputStream output, String profileKey) {
+    private int runCli(ByteArrayOutputStream output, String profileKey) {
+        int offset = console.getOut().length();
+        int status = runCli(profileKey, "--logging.level.dev.mugloar.backend.automation.AutoPlayCli=DEBUG");
+        console.getOut().substring(offset).lines()
+                .filter(line -> line.startsWith("{\"type\":"))
+                .forEach(new PrintStream(output, false, UTF_8)::println);
+        return status;
+    }
+
+    private static int runCli(String profileKey, String... loggingArgs) {
         var args = new ArrayList<>(List.of(applicationArgs()));
         args.addAll(List.of("--autoplay", "--profile=" + profileKey, "--autoplay-delay-ms=0"));
-        return AutoPlayCli.execute(args.toArray(String[]::new), new PrintStream(output), System.err);
+        args.addAll(List.of(loggingArgs));
+        return AutoPlayCli.execute(args.toArray(String[]::new));
     }
 
     private static JsonNode outputSummary(ByteArrayOutputStream output) throws Exception {
@@ -1085,7 +1200,8 @@ class AutoPlayPostgresTest {
                 "--spring.datasource.username=" + postgres.getUsername(),
                 "--spring.datasource.password=" + postgres.getPassword(),
                 "--game.api.base-url=http://127.0.0.1:" + upstream.getAddress().getPort(),
-                "--game.api.archive-directory=" + archive
+                "--game.api.archive-directory=" + archive,
+                "--logging.pattern.console=%msg%n"
         };
     }
 
@@ -1113,7 +1229,11 @@ class AutoPlayPostgresTest {
             Consumer<RunnerActionEvent> events
     ) {
         var runner = context.getBean(AutoPlayRunner.class);
-        return runner.run(new AutoPlayRunOptions(profile, delay, pause), events);
+        return runner.run(new AutoPlayRunOptions(profile, delay, pause), event -> {
+            if (event instanceof RunnerEvent.Result result) {
+                events.accept(result.payload());
+            }
+        });
     }
 
     private static List<JsonNode> archiveRequests(UUID sessionId) throws Exception {

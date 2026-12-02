@@ -1,6 +1,7 @@
 package dev.mugloar.backend.automation;
 
 import dev.mugloar.backend.analytics.difficulty.MissionDifficultyService;
+import dev.mugloar.backend.automation.decision.AutoPlayAction;
 import dev.mugloar.backend.game.session.GameSessionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,25 +34,32 @@ class AutoPlayRunner {
     /**
      * Acquires the run lease and returns a summary of the last confirmed state.
      */
-    RunnerSummary run(AutoPlayRunOptions options, Consumer<RunnerActionEvent> events) {
+    RunnerSummary run(AutoPlayRunOptions options, Consumer<RunnerEvent> events) {
         var state = new AutoPlayRunState();
-        RunStopReason reason;
+        RunStopReason reason = RunStopReason.LOCK_ERROR;
         String lockOperation = ACQUIRE_LOCK;
         try (var lease = runLock.tryAcquire()) {
             lockOperation = RELEASE_LOCK;
             if (lease == null) {
                 reason = RunStopReason.RUN_IN_PROGRESS;
             } else {
-                reason = play(
-                        options,
-                        events,
-                        state,
-                        lease
-                );
+                try {
+                    reason = play(
+                            options,
+                            events,
+                            state,
+                            lease
+                    );
+                } catch (StreamDeliveryException disconnected) {
+                    reason = RunStopReason.CLIENT_DISCONNECTED;
+                    interruptDisconnectedSession(state.getSessionId(), disconnected);
+                }
             }
         } catch (SQLException failure) {
             log.error("Failed to {} automated run lock for session {}", lockOperation, state.getSessionId(), failure);
-            reason = RunStopReason.LOCK_ERROR;
+            if (reason != RunStopReason.CLIENT_DISCONNECTED) {
+                reason = RunStopReason.LOCK_ERROR;
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             reason = RunStopReason.INTERRUPTED;
@@ -65,12 +73,25 @@ class AutoPlayRunner {
         );
     }
 
+    /** Records a local interruption before surrendering the run lease. */
+    private void interruptDisconnectedSession(UUID sessionId, StreamDeliveryException disconnected) {
+        log.debug("Autoplay stream delivery failed for session {}", sessionId, disconnected.getCause());
+        if (sessionId == null) {
+            return;
+        }
+        try {
+            sessions.interruptDisconnectedRun(sessionId);
+        } catch (RuntimeException failure) {
+            log.error("Failed to record autoplay disconnect for session {}", sessionId, failure);
+        }
+    }
+
     /**
      * Starts under the lease and reevaluates the rules after each confirmed action.
      */
     private RunStopReason play(
             AutoPlayRunOptions options,
-            Consumer<RunnerActionEvent> events,
+            Consumer<RunnerEvent> events,
             AutoPlayRunState state,
             AutoPlayRunLock.Lease lease
     ) throws InterruptedException {
@@ -82,14 +103,17 @@ class AutoPlayRunner {
             state.confirmStart(sessions.startAutomatedGame(profile.key()));
             return new AutoPlayActionResult(AutoPlayActionOutcome.COMPLETED, null, null);
         });
-        emit(
-                events,
-                state,
-                profile.key(),
-                RunnerEventKind.START,
-                "Start a fresh automated game",
-                start
-        );
+        events.accept(new RunnerEvent.Result(
+                actionEvent(
+                        state,
+                        profile.key(),
+                        RunnerEventKind.START,
+                        "Start a fresh automated game",
+                        start
+                ),
+                null,
+                null
+        ));
         if (start.outcome() == AutoPlayActionOutcome.FAILED) {
             return RunStopReason.START_FAILED;
         }
@@ -102,14 +126,17 @@ class AutoPlayRunner {
             var beforeDispatch = state.context();
             var selection = profile.decide(beforeDispatch);
             if (selection.isEmpty()) {
-                emit(
-                        events,
-                        state,
-                        profile.key(),
-                        RunnerEventKind.STOP,
-                        "No eligible mission",
-                        new AutoPlayActionResult(AutoPlayActionOutcome.COMPLETED, null, null)
-                );
+                events.accept(new RunnerEvent.Result(
+                        actionEvent(
+                                state,
+                                profile.key(),
+                                RunnerEventKind.STOP,
+                                "No eligible mission",
+                                new AutoPlayActionResult(AutoPlayActionOutcome.COMPLETED, null, null)
+                        ),
+                        null,
+                        null
+                ));
                 return RunStopReason.NO_ELIGIBLE_MISSION;
             }
             options.pause().waitFor(options.delay());
@@ -118,15 +145,30 @@ class AutoPlayRunner {
             }
 
             var decision = selection.get();
-            var result = actions.executeAction(decision.action(), state, beforeDispatch);
-            emit(
-                    events,
+            var command = decision.action();
+            events.accept(new RunnerEvent.Decision(
+                    state.getSessionId(),
+                    command,
+                    decision.reason(),
+                    beforeDispatch.stats(),
+                    beforeDispatch.latestReputation(),
+                    state.selectedAdPreview(command)
+            ));
+            checkInterrupted();
+            var result = actions.executeAction(command, state, beforeDispatch);
+
+            var payload = actionEvent(
                     state,
                     profile.key(),
-                    RunnerEventKind.forAction(decision.action()),
+                    RunnerEventKind.forAction(command),
                     decision.reason(),
                     result
             );
+            var board = command instanceof AutoPlayAction.CaptureBoard
+                    && result.outcome() == AutoPlayActionOutcome.COMPLETED
+                    ? state.capturedBoardPreview()
+                    : null;
+            events.accept(new RunnerEvent.Result(payload, command, board));
             switch (result.outcome()) {
                 case UNKNOWN -> {
                     return RunStopReason.UNKNOWN_OUTCOME;
@@ -158,25 +200,24 @@ class AutoPlayRunner {
     /**
      * Reports an action or lifecycle step with the current confirmed state.
      */
-    private static void emit(
-            Consumer<RunnerActionEvent> events,
+    private static RunnerActionEvent actionEvent(
             AutoPlayRunState state,
             String profile,
             RunnerEventKind kind,
             String reason,
             AutoPlayActionResult result
     ) {
-        events.accept(new RunnerActionEvent(
+        return new RunnerActionEvent(
                 state.getSessionId(),
                 profile,
                 kind,
                 reason,
                 result.outcome(),
                 state.getStats(),
-                state.context().latestReputation(),
+                state.getLatestReputation(),
                 result.attemptId(),
                 result.error()
-        ));
+        );
     }
 
     /**

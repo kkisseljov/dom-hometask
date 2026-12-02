@@ -19,9 +19,23 @@ to submit an offer from that snapshot. A dispatched purchase requires fresh offe
 The shared header restores saved stats, reputation, and purchases on either route. Select
 **Investigate reputation** to capture a new measurement.
 
-Use the shared **Home**, **History**, and **Analytics** links to switch pages. History and the
-**Automated play** page linked from Home are placeholders. Analytics reads saved mission difficulty
-estimates and outcome counts from Spring on entry and when you select **Retry** after a read failure.
+Open **Automated play** from Home, select a profile, and choose **Start** to launch a run.
+Decision and result messages appear as Spring sends them. Scroll up in **Run output** to read
+earlier lines, or choose **Jump to latest** to resume following new lines. The final summary
+shows why the run stopped, the saved session ID, and the final stats and first target turn when available.
+Leaving the page disconnects the stream. If another run is still active when you return, wait
+for it to end before trying again.
+
+Use the shared **Home**, **History**, and **Analytics** links to switch pages. History reads saved
+manual and automated sessions from Spring in pages of 20, in server order. The table shows
+confirmed stats, stored lifecycle, UTC timestamps, and the latest saved reputation in
+People, State, and Underworld order, rounded to one decimal place. `? | ? | ?` means
+no measurement was saved. Use **Previous** and **Next** to browse, **Refresh** to
+reread the displayed page, or **Retry** to repeat a failed read. On narrow screens, focus
+the table region and use the arrow keys to scroll horizontally.
+
+Analytics reads saved mission difficulty estimates and outcome counts from Spring
+on entry and when you select **Retry** after a read failure.
 The table sorts by estimated success rate, highest first, with missing estimates last.
 Displayed rates are rounded to the nearest whole percentage point.
 Refresh the saved catalog using the [Spring CLI](../backend-spring/README.md).

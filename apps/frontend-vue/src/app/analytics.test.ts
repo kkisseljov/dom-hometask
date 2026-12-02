@@ -157,7 +157,7 @@ it('ignores a pending read when leaving and reopening Analytics', async () => {
     await received.promise;
     const signal = fetchSpy.mock.calls[0][1]?.signal;
     const pendingResponse = fetchSpy.mock.results[0].value;
-    await router.push('/history');
+    await router.push('/');
     expect(signal?.aborted).toBe(true);
     server.use(emptyDifficultyHandler);
     await router.push('/analytics');

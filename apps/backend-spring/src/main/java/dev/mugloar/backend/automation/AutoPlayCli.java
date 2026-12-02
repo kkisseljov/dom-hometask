@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import dev.mugloar.backend.BackendApplication;
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
 import dev.mugloar.backend.automation.profile.AutoPlayProfileRegistry;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 
@@ -20,6 +21,7 @@ import java.util.random.RandomGenerator;
 /**
  * Adapts the command line to automated play and renders the runner's output.
  */
+@Slf4j
 public final class AutoPlayCli {
 
     private static final String RUN = "--autoplay";
@@ -68,9 +70,16 @@ public final class AutoPlayCli {
         ) {
             var runner = context.getBean(AutoPlayRunner.class);
             var runOptions = new AutoPlayRunOptions(options.profile(), options.delay(), Thread::sleep);
-            var summary = runner.run(runOptions, event -> printJson(out, json, "action", event));
+            var formatter = new AutoPlayLineFormatter();
+            var summary = runner.run(runOptions, event -> {
+                log.info("{}", formatter.format(event));
+                if (event instanceof RunnerEvent.Result result) {
+                    debugJson(json, "action", result.payload());
+                }
+            });
 
-            printJson(out, json, "summary", summary);
+            debugJson(json, "summary", summary);
+            log.info("{}", formatter.format(summary));
             return summary.completedNormally() ? 0 : 1;
         }
     }
@@ -130,12 +139,14 @@ public final class AutoPlayCli {
     }
 
     /**
-     * TODO: Move action diagnostics to DEBUG as part of Stage 3 logging and review the CLI summary output.
-     * Writes a single JSON line containing an event type and payload.
+     * Preserves the legacy CLI envelope and serializes it only when DEBUG is enabled.
      */
-    private static void printJson(PrintStream out, ObjectMapper json, String type, Object payload) {
+    private static void debugJson(ObjectMapper json, String type, Object payload) {
+        if (!log.isDebugEnabled()) {
+            return;
+        }
         try {
-            out.println(json.writeValueAsString(new Output(type, payload)));
+            log.debug("{}", json.writeValueAsString(new Output(type, payload)));
         } catch (JsonProcessingException failure) {
             throw new IllegalStateException("Could not render automated play output", failure);
         }

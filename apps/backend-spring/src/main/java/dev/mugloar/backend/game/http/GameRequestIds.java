@@ -1,11 +1,11 @@
 package dev.mugloar.backend.game.http;
 
-import dev.mugloar.backend.game.GameServiceException;
+import dev.mugloar.backend.game.GameOperationException;
 import dev.mugloar.backend.infrastructure.http.binding.CanonicalUuidParser;
 
 import java.util.UUID;
 
-import static dev.mugloar.backend.game.GameServiceException.Code.INVALID_REQUEST;
+import static dev.mugloar.backend.game.GameOperationException.Code.INVALID_REQUEST;
 
 /** Parses game request IDs and translates malformed input to the game HTTP error contract. */
 public final class GameRequestIds {
@@ -16,7 +16,7 @@ public final class GameRequestIds {
         try {
             return CanonicalUuidParser.parse(value);
         } catch (IllegalArgumentException failure) {
-            throw new GameServiceException(INVALID_REQUEST);
+            throw new GameOperationException(INVALID_REQUEST);
         }
     }
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ wide?: boolean }>();
+withDefaults(defineProps<{ mainMaxWidth?: string }>(), { mainMaxWidth: '64rem' });
 </script>
 
 <template>
@@ -8,7 +8,7 @@ defineProps<{ wide?: boolean }>();
             <slot name="navigation" />
         </nav>
     </header>
-    <main :class="{ wide }">
+    <main>
         <slot />
     </main>
 </template>
@@ -26,7 +26,7 @@ main {
     padding: 1rem clamp(1rem, 4vw, 2rem);
 }
 
-main.wide {
-    max-width: 88rem;
+main {
+    max-width: v-bind(mainMaxWidth);
 }
 </style>

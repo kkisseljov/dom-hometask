@@ -28,3 +28,20 @@ Open [http://localhost:5173](http://localhost:5173). Use **Start new game**, **L
 
 - [Spring setup and PostgreSQL tests](apps/backend-spring/README.md) explains IDE launch, disposable databases, and the exchange archive.
 - [Vue setup and tests](apps/frontend-vue/README.md) lists build, type check, and test commands. Automated Vue tests mock Spring, while manual checks use the running backend.
+
+## Top completed games
+
+These are the ten highest scores recorded in the local database as of December 2, 2026, among sessions with zero confirmed lives. The table shows selected results from live games.
+
+| Score | Final turn | Mode | Profile |
+| ---: | ---: | --- | --- |
+| 3,166 | 170 | Automated | `estimated-reward-with-healing-v1` |
+| 2,668 | 159 | Automated | `reputation-after-solve-5-turn-min-v1` |
+| 2,541 | 153 | Automated | `reputation-after-solve-5-turn-min-v1` |
+| 2,528 | 135 | Automated | `estimated-reward-with-healing-v1` |
+| 2,469 | 146 | Automated | `reputation-after-solve-5-turn-min-v1` |
+| 2,408 | 145 | Automated | `reputation-after-solve-5-turn-min-v1` |
+| 2,268 | 137 | Automated | `reputation-after-solve-5-turn-min-v1` |
+| 2,254 | 125 | Automated | `random-with-healing-v1` |
+| 2,096 | 117 | Automated | `least-sampled-with-healing-v1` |
+| 2,046 | 113 | Automated | `least-sampled-with-healing-v1` |

@@ -1,6 +1,6 @@
 package dev.mugloar.backend.game.shop;
 
-import dev.mugloar.backend.game.GameServiceException;
+import dev.mugloar.backend.game.GameOperationException;
 import dev.mugloar.backend.game.session.GameSession;
 import dev.mugloar.backend.game.session.GameSessionLocks;
 import dev.mugloar.backend.integration.mugloar.GameApiException;
@@ -18,7 +18,7 @@ import java.util.UUID;
 
 import static java.util.stream.Collectors.toMap;
 
-import static dev.mugloar.backend.game.GameServiceException.Code.UPSTREAM_ERROR;
+import static dev.mugloar.backend.game.GameOperationException.Code.UPSTREAM_ERROR;
 
 /** Captures shop offers and selects the saved snapshot. */
 @Service
@@ -44,7 +44,7 @@ public class ShopService {
             result = client.shop(new GameApiSession(sessionId, session.getPlayMode()), session.getGameId());
             observedOffers = ShopPayload.offers(result.payload(), sessionId, result.exchange().exchangeId());
         } catch (GameApiException | IllegalArgumentException failure) {
-            throw new GameServiceException(UPSTREAM_ERROR, null, failure);
+            throw new GameOperationException(UPSTREAM_ERROR, null, failure);
         }
 
         // Insert shared catalog entries in a consistent order across sessions. Display upstream order.

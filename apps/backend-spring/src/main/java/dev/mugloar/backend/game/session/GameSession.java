@@ -32,8 +32,8 @@ public class GameSession {
     @Column(name = "play_mode", nullable = false)
     private String playMode;
 
-    @Column(name = "strategy_version")
-    private String strategyVersion;
+    @Column(name = "profile_version")
+    private String profileVersion;
 
     @Column(name = "status", nullable = false)
     private String status;
@@ -76,9 +76,14 @@ public class GameSession {
     }
 
     public void interrupt(String reason, Instant respondedAt) {
+        interruptLocally(reason, respondedAt);
+        lastResponseAt = respondedAt;
+    }
+
+    /** Records a closure without changing the last upstream response time. */
+    void interruptLocally(String reason, Instant closedAt) {
         status = "INTERRUPTED";
         closeReason = reason;
-        lastResponseAt = respondedAt;
-        closedAt = respondedAt;
+        this.closedAt = closedAt;
     }
 }

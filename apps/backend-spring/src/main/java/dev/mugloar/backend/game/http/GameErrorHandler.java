@@ -1,7 +1,7 @@
 package dev.mugloar.backend.game.http;
 
 import dev.mugloar.backend.game.GameController;
-import dev.mugloar.backend.game.GameServiceException;
+import dev.mugloar.backend.game.GameOperationException;
 import dev.mugloar.backend.game.purchase.PurchaseHistoryController;
 import dev.mugloar.backend.game.reputation.ReputationHistoryController;
 import dev.mugloar.backend.game.session.GameSessionController;
@@ -9,10 +9,11 @@ import dev.mugloar.backend.game.solve.SolveHistoryController;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-import static dev.mugloar.backend.game.GameServiceException.Code.INVALID_REQUEST;
+import static dev.mugloar.backend.game.GameOperationException.Code.INVALID_REQUEST;
 
 @RestControllerAdvice(assignableTypes = {
         GameController.class,
@@ -23,8 +24,8 @@ import static dev.mugloar.backend.game.GameServiceException.Code.INVALID_REQUEST
 })
 class GameErrorHandler {
 
-    @ExceptionHandler(GameServiceException.class)
-    ResponseEntity<ErrorResponse> gameError(GameServiceException failure) {
+    @ExceptionHandler(GameOperationException.class)
+    ResponseEntity<ErrorResponse> gameError(GameOperationException failure) {
         var status = switch (failure.code()) {
             case INVALID_REQUEST -> HttpStatus.BAD_REQUEST;
             case SESSION_NOT_FOUND -> HttpStatus.NOT_FOUND;
@@ -35,8 +36,9 @@ class GameErrorHandler {
                 .body(ErrorResponse.from(failure));
     }
 
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    ResponseEntity<ErrorResponse> invalidBody() {
-        return gameError(new GameServiceException(INVALID_REQUEST));
+    @ExceptionHandler({HttpMessageNotReadableException.class, ServletRequestBindingException.class})
+    ResponseEntity<ErrorResponse> invalidRequest() {
+        return ResponseEntity.badRequest()
+                .body(new ErrorResponse(INVALID_REQUEST, INVALID_REQUEST.defaultMessage(), null));
     }
 }

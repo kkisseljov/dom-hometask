@@ -1,6 +1,6 @@
 package dev.mugloar.backend.game.board;
 
-import dev.mugloar.backend.game.GameServiceException;
+import dev.mugloar.backend.game.GameOperationException;
 import dev.mugloar.backend.game.session.GameSession;
 import dev.mugloar.backend.game.session.GameSessionLocks;
 import dev.mugloar.backend.game.session.GameStats;
@@ -16,8 +16,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-import static dev.mugloar.backend.game.GameServiceException.Code.INVALID_REQUEST;
-import static dev.mugloar.backend.game.GameServiceException.Code.UPSTREAM_ERROR;
+import static dev.mugloar.backend.game.GameOperationException.Code.INVALID_REQUEST;
+import static dev.mugloar.backend.game.GameOperationException.Code.UPSTREAM_ERROR;
 
 @Service
 @RequiredArgsConstructor
@@ -38,7 +38,7 @@ public class BoardService {
     @Transactional
     public NoticeBoard captureBoard(UUID sessionId) {
         if (sessionId == null) {
-            throw new GameServiceException(INVALID_REQUEST, "A session ID is required.");
+            throw new GameOperationException(INVALID_REQUEST, "A session ID is required.");
         }
 
         GameSession session = sessionLocks.lockActive(sessionId);
@@ -63,7 +63,7 @@ public class BoardService {
             );
             messages = BoardAdPayload.map(result.payload(), snapshot);
         } catch (GameApiException | IllegalArgumentException failure) {
-            throw new GameServiceException(UPSTREAM_ERROR, null, failure);
+            throw new GameOperationException(UPSTREAM_ERROR, null, failure);
         }
 
         // Empty boards still have a snapshot and replace the previous selection.

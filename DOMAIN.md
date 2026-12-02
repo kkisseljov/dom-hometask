@@ -181,7 +181,7 @@ Retain the observed zero-lives result separately from the lifecycle transition u
 
 ### Mission difficulty HTTP contract
 
-`GET /api/v1/analytics/mission-difficulties` returns HTTP 200 and a bare array of saved rows in ascending raw label order using PostgreSQL `COLLATE "C"`. An empty catalog returns `[]`. The request reads saved rows without refreshing the catalog or calling Mugloar. Counts are integers. An available estimate is a JSON number from 0 to 1. An available calculation time is a UTC ISO-8601 timestamp. Serialize missing values explicitly as null. Seed rows have null calculation time until refreshed. A refreshed row with no known outcomes has null probability and the shared refresh timestamp.
+`GET /api/v1/analytics/mission-difficulties` returns HTTP 200 and a bare array of saved rows in ascending raw label order using PostgreSQL `COLLATE "C"`. An empty catalog returns `[]`. The request reads saved rows without refreshing the catalog or calling Mugloar. Counts are integers. An available estimate is a JSON number from 0 to 1. An available calculation time is a UTC ISO-8601 timestamp. Serialize missing values explicitly as null. A clean installation loads the bundled project estimates with their original calculation timestamp. The migration preserves previously calculated rows. A refreshed row with no known outcomes has null probability and the shared refresh timestamp.
 
 ```json
 [
@@ -276,6 +276,22 @@ The start response and the session read share a shape. On start, `Location` poin
 ```
 
 The initial lifecycle statuses are `ACTIVE` and `INTERRUPTED`, with `UPSTREAM_NOT_FOUND` as the close reason. The proposed `COMPLETED` status and `NO_LIVES` close reason are pending the zero-lives experiment. Session reads remain available at zero lives and after interruption.
+
+### List saved sessions
+
+`GET /api/v1/games` returns HTTP 200 with a paginated JSON object containing `items`, `page`, `size`, `totalElements`, and `totalPages`. The zero-based `page` defaults to 0 and accepts integers from 0 to 2147483647. `size` defaults to 20 and accepts integers from 1 to 100. Missing parameters use their defaults independently. Blank, repeated, non-integer, or out-of-range values and any supplied `sort` return HTTP 400 with `{"code":"INVALID_REQUEST","message":"The game request is invalid."}`.
+
+The fixed order is `lastResponseAt DESC NULLS LAST, sessionId DESC` using PostgreSQL UUID order. Each item represents one session and includes `sessionId`, `playMode`, `profileVersion`, `status`, `closeReason`, `lastResponseAt`, `closedAt`, `lives`, `gold`, `level`, `score`, `highScore`, `turn`, and `latestReputation`. Timestamps use UTC ISO-8601. Include explicit nulls for missing profile, timestamps, close reason, stats, and reputation. Use the existing [reputation observation shape](#reputation-contract) and select the successful observation with the greatest exchange order for that session. The endpoint reads saved data and performs no upstream work.
+
+A page beyond the available rows returns an empty `items` array with the requested page and size and actual session totals. For example, with two saved sessions and `page=3&size=2`:
+
+```json
+{"items":[],"page":3,"size":2,"totalElements":2,"totalPages":1}
+```
+
+An empty database returns zero for both totals.
+
+After applying defaults and validating both parameters, return the same `400 INVALID_REQUEST` if `page × size` exceeds 2147483647. Compute the offset using a long. For example, `page=2147483647&size=1` is valid and `page=2147483647&size=100` is invalid. If gameplay updates saved data during the read, the page, totals, and reputation may reflect different committed states.
 
 ### Fetch the board
 

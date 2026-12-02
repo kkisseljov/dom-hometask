@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -32,19 +33,20 @@ import static org.assertj.core.data.Offset.offset;
 class MissionDifficultyPostgresTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final List<String> SEEDS = List.of(
-            "Gamble",
-            "Hmmm....",
-            "Impossible",
-            "Piece of cake",
-            "Playing with fire",
-            "Quite likely",
-            "Rather detrimental",
-            "Risky",
-            "Suicide mission",
-            "Sure thing",
-            "Walk in the park"
-    );
+    private static final String SNAPSHOT_CALCULATED_AT = "2026-12-02T06:09:45.036373Z";
+    private static final String SNAPSHOT = """
+            Gamble|64|56|0|0.53333333333333333333
+            Hmmm....|72|41|0|0.63716814159292035398
+            Impossible|0|287|0|0.00000000000000000000
+            Piece of cake|296|83|0|0.78100263852242744063
+            Playing with fire|23|62|0|0.27058823529411764706
+            Quite likely|117|42|0|0.73584905660377358491
+            Rather detrimental|28|51|0|0.35443037974683544304
+            Risky|33|37|0|0.47142857142857142857
+            Suicide mission|9|205|1|0.04205607476635514019
+            Sure thing|74|60|0|0.55223880597014925373
+            Walk in the park|191|39|1|0.83043478260869565217
+            """;
     private static final String RAW_LABEL = "  new?!  ";
     private static final String DECODED_WITH_ATTEMPTS = "Decoded with attempts";
     private static final String DECODED_WITHOUT_ATTEMPTS = "Decoded only";
@@ -83,14 +85,12 @@ class MissionDifficultyPostgresTest {
     }
 
     private void verifyCatalog(JdbcTemplate database, List<String> springArgs, int port) throws Exception {
-        // Check the migration seeds and their initial HTTP representation.
-        var seeds = savedCatalog(database);
-        assertThat(seeds).extracting(row -> row.get("label")).containsExactlyElementsOf(SEEDS);
-        for (String label : SEEDS) {
-            assertCounts(seeds, label, 0, 0, 0);
-        }
-        assertThat(seeds).allSatisfy(row -> assertThat(row.get("calculated_at")).isNull());
-        assertHttpCatalog(port, seeds);
+        // Compare startup GET against the project export before any local refresh.
+        var actual = readHttp(port);
+        assertCatalogJson(expectedSnapshot(), actual);
+        var impossible = actual.get(2).required("estimatedProbability");
+        assertThat(impossible.isNumber()).isTrue();
+        assertThat(impossible.decimalValue()).isEqualByComparingTo(BigDecimal.ZERO);
 
         // Commit source fixtures with the same upstream ID in distinct snapshots.
         UUID gamble = insertSources(database);
@@ -150,8 +150,24 @@ class MissionDifficultyPostgresTest {
         }
     }
 
+    private JsonNode expectedSnapshot() {
+        var expected = JSON.createArrayNode();
+        for (String line : SNAPSHOT.lines().toList()) {
+            String[] fields = line.split("\\|");
+            var item = expected.addObject();
+            item.put("label", fields[0]);
+            item.put("successCount", Long.parseLong(fields[1]));
+            item.put("failureCount", Long.parseLong(fields[2]));
+            item.put("unknownCount", Long.parseLong(fields[3]));
+            item.put("estimatedProbability", new BigDecimal(fields[4]));
+            item.put("calculatedAt", SNAPSHOT_CALCULATED_AT);
+        }
+        return expected;
+    }
+
     private List<String> expectedLabels() {
-        var labels = new ArrayList<>(SEEDS);
+        var labels = new ArrayList<String>();
+        expectedSnapshot().forEach(item -> labels.add(item.required("label").textValue()));
         labels.add(DECODED_WITH_ATTEMPTS);
         labels.add(DECODED_WITHOUT_ATTEMPTS);
         labels.add(RAW_LABEL);
@@ -349,7 +365,10 @@ class MissionDifficultyPostgresTest {
             item.set("estimatedProbability", JSON.valueToTree(row.get("estimated_probability")));
             item.put("calculatedAt", time == null ? null : ((Timestamp) time).toInstant().toString());
         }
-        var actual = readHttp(port);
+        assertCatalogJson(expected, readHttp(port));
+    }
+
+    private void assertCatalogJson(JsonNode expected, JsonNode actual) {
         assertThat(actual.isArray()).isTrue();
         for (var item : actual) {
             assertThat(item.required("successCount").isIntegralNumber()).isTrue();
