@@ -275,40 +275,40 @@ class AutoPlayPostgresTest extends AutoPlayPostgresTestSupport {
     }
 
     @Test
-    void rejectedHealingStaysSuppressedUntilTheLifeCountChanges() {
+    void retriesRejectedHealingAfterASolveAdvancesTheTurnAtOneLife() {
         var replies = List.of(
                 start(1, 50, 0, 0),
                 shop(SHOP),
                 buy(200, buyPayload(false, 1, 50, 2)),
                 board(BOARD),
-                solve(200, solvePayload(true, 1, 50, 100, 3)),
+                solve(200, solvePayload(true, 1, 75, 100, 3)),
+                buy(200, buyPayload(false, 1, 75, 4)),
                 board(BOARD),
-                solve(200, solvePayload(true, 2, 50, 200, 4)),
-                board(BOARD),
-                solve(200, solvePayload(false, 1, 50, 200, 5)),
-                buy(200, buyPayload(false, 1, 50, 6)),
-                board(BOARD),
-                solve(200, solvePayload(false, 0, 50, 200, 7))
+                solve(200, solvePayload(false, 0, 75, 100, 5))
         );
         prepare(replies);
         var profile = RandomWithHealingProfile.create(RandomGenerator.getDefault());
 
-        // Remain at one life across a later Solve, then leave and reenter the episode.
+        // A mission separates the two rejected purchases. The next failed mission ends the run.
         var summary = run(profile, FAST_DELAY, delay -> {}, event -> {});
         assertRequests(replies);
         assertThat(summary.stopReason()).isEqualTo(NO_LIVES);
+        assertThat(summary.stats().getTurn()).isEqualTo(5);
 
-        // Both rejections were committed, one for each episode, with the original shop offer.
+        // Both rejections were committed at one life with the original shop offer.
         var attempts = jdbc().queryForList("""
-                select before_turn, shopping_success, item_id, offer_id
+                select before_turn, before_lives, after_lives, shopping_success, item_id, offer_id
                 from purchase_attempt where session_id = ? order by exchange_order
                 """, summary.sessionId());
         assertThat(attempts).satisfiesExactly(
                 row -> assertThat(row).containsEntry("before_turn", 0)
                         .containsEntry("shopping_success", false).containsEntry("item_id", "hpot"),
-                row -> assertThat(row).containsEntry("before_turn", 5)
+                row -> assertThat(row).containsEntry("before_turn", 3)
                         .containsEntry("shopping_success", false).containsEntry("item_id", "hpot")
         );
+        assertThat(attempts).allSatisfy(row -> assertThat(row)
+                .containsEntry("before_lives", 1)
+                .containsEntry("after_lives", 1));
         assertThat(attempts.getFirst().get("offer_id")).isEqualTo(attempts.getLast().get("offer_id"));
     }
 
@@ -454,7 +454,7 @@ class AutoPlayPostgresTest extends AutoPlayPostgresTestSupport {
 
     @Test
     void estimatedCliHealsThenSolvesTheMissionWithHighestExpectedReward() throws Exception {
-        // Seed a 90 versus 80 expected reward so the higher advertised reward loses.
+        // Risky has a lower probability but an expected reward of 92 versus 90 for Likely.
         jdbc().update("""
                 insert into mission_difficulty (
                     label, success_count, failure_count, unknown_count, estimated_probability, calculated_at
@@ -471,13 +471,13 @@ class AutoPlayPostgresTest extends AutoPlayPostgresTestSupport {
                             [
                               {"adId":"likely","message":"Likely","reward":100,"expiresIn":5,
                                "probability":"Test likely"},
-                              {"adId":"risky","message":"Risky","reward":200,"expiresIn":5,
+                              {"adId":"risky","message":"Risky","reward":230,"expiresIn":5,
                                "probability":"Test risky"},
                               {"adId":"opaque","message":"Opaque","reward":1000,"expiresIn":5,
                                "probability":"Test likely","encrypted":99}
                             ]
                             """),
-                    new Reply("POST /game/solve/likely", 200, solvePayload(false, 0, 0, 0, 2))
+                    new Reply("POST /game/solve/risky", 200, solvePayload(false, 0, 0, 0, 2))
             );
             prepare(replies);
             var output = new ByteArrayOutputStream();
@@ -486,13 +486,13 @@ class AutoPlayPostgresTest extends AutoPlayPostgresTestSupport {
             assertThat(runCli(output, ESTIMATED_PROFILE)).isZero();
             assertThat(console.getOut().substring(offset)).contains(
                     "ads=[ID=\"likely\", M=\"Likely\", R=100, E=0.90"
-                            + " | ID=\"risky\", M=\"Risky\", R=200, E=0.40"
+                            + " | ID=\"risky\", M=\"Risky\", R=230, E=0.40"
                             + " | ID=\"opaque\", M=\"Opaque\", R=1000, E=unknown]",
-                    "DECISION SOLVE ad=\"likely\" R=100 E=0.90 reason="
+                    "DECISION SOLVE ad=\"risky\" R=230 E=0.40 reason="
             );
             assertRequests(replies);
 
-            assertCommittedHealingAndSolve(output, ESTIMATED_PROFILE, "likely");
+            assertCommittedHealingAndSolve(output, ESTIMATED_PROFILE, "risky");
         } finally {
             jdbc().update("delete from mission_difficulty where label in ('Test likely', 'Test risky')");
         }

@@ -138,7 +138,7 @@ class MissionSelectionTest {
                 captured,
                 null,
                 7,
-                null,
+                Map.of(),
                 null,
                 catalog,
                 false
@@ -232,7 +232,7 @@ class MissionSelectionTest {
                 board,
                 null,
                 null,
-                null,
+                Map.of(),
                 null,
                 estimates,
                 false

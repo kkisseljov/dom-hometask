@@ -27,7 +27,7 @@ public record SolveEstimatedRewardMission(RandomGenerator random) implements Dec
     }
 
     /**
-     * Ranks ads by saved probability times advertised reward, looking up each estimate by exact label.
+     * Ranks ads by saved probability times advertised reward, using estimates by exact label.
      * A measured zero participates in ranking. If several ads share the maximum score, select randomly
      * among them. If every estimate is missing, select randomly from all eligible ads.
      */

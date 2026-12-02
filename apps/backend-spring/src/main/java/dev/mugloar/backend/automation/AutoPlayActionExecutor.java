@@ -2,7 +2,6 @@ package dev.mugloar.backend.automation;
 
 import dev.mugloar.backend.automation.decision.AutoPlayAction;
 import dev.mugloar.backend.automation.decision.DecisionContext;
-import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
 import dev.mugloar.backend.automation.reporting.AutoPlayActionOutcome;
 import dev.mugloar.backend.automation.reporting.RunnerEventKind;
 import dev.mugloar.backend.game.GameOperationException;
@@ -54,8 +53,7 @@ class AutoPlayActionExecutor {
 
             case BuyItem buy -> {
                 var result = purchases.buy(sessionId, buy.snapshotId(), buy.itemId());
-                var purchase = new ConfirmedPurchase(buy.itemId(), result.shoppingSuccess());
-                state.confirmBuy(result.session(), beforeDispatch.stats().getTurn(), purchase);
+                state.confirmBuy(result.session(), beforeDispatch.stats().getTurn(), buy.itemId());
 
                 var outcome = result.shoppingSuccess()
                         ? AutoPlayActionOutcome.COMPLETED

@@ -29,7 +29,7 @@ Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker runn
 .\mvnw.cmd clean test
 ```
 
-Expect 118 passing tests. Testcontainers starts fresh `postgres:17.12` containers, chooses the JDBC ports and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
+Expect 124 passing tests. Testcontainers starts fresh `postgres:17.12` containers, chooses the JDBC ports and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
 For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Autoplay verification SQL is loaded from the test classpath. Leave database environment variables unset and run the JUnit configuration.
 
@@ -96,7 +96,7 @@ Launch the healing profile with the same database setup.
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=random-with-healing-v1"
 ```
 
-`random-with-healing-v1` selects random eligible missions and prioritizes an affordable `hpot` at exactly one confirmed life. With unknown offers, it captures the shop at 50 gold or more and then uses the captured price. If the potion is missing or unaffordable, mission play continues. A confirmed rejection suppresses further healing purchases until the confirmed life count changes. All profiles stop on an unknown mutation outcome.
+`random-with-healing-v1` selects random eligible missions and prioritizes an affordable `hpot` at exactly one confirmed life. With unknown offers, it captures the shop at 50 gold or more and then uses the captured price. If the potion is missing, unaffordable, or still waiting for the next confirmed turn, mission play continues. All profiles stop on an unknown mutation outcome.
 
 Launch the estimated reward profile with the same database setup.
 
@@ -104,7 +104,17 @@ Launch the estimated reward profile with the same database setup.
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=estimated-reward-with-healing-v1"
 ```
 
-This profile uses the same healing rule and ranks eligible unencoded ads by estimated probability times advertised reward. Exact ties are random. When no eligible ad has an estimate, the profile chooses randomly among all eligible ads.
+This profile uses the same healing rule and ranks eligible unencoded ads by estimated success probability times the advertised reward. All profiles using the shared mission rule use this calculation. Exact ties are random. When no eligible ad has an estimate, the profile chooses randomly among all eligible ads.
+
+For expected-reward mission selection with healing and equipment upgrades, launch `estimated-reward-with-upgrades-v6`.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=estimated-reward-with-upgrades-v6"
+```
+
+Healing has the highest priority and can buy `hpot` at one life. The shared healing rule requires one confirmed turn after the previous potion result, including after a rejection. A successful Solve can make another potion eligible while lives remain at one.
+
+Above 400 gold, the player can buy an affordable `cs` or `wax`. Above 1,200 gold, it prefers an affordable `ch` or `iron` and falls back to the basic pair. The choice within a tier is random. All four upgrades share a five-turn interval measured from the confirmed result of the last upgrade purchase, including a rejection. Potions do not reset this interval. Both rules reuse the current shop snapshot and capture offers when needed.
 
 Launch the data-collection profile to gather outcomes for underrepresented difficulty labels.
 
@@ -133,7 +143,7 @@ Enable the CLI logger at DEBUG to include the JSON action and summary envelopes 
 The focused automation suites exercise the profile, the CLI, and the real gameplay workflows with Testcontainers PostgreSQL and a loopback upstream.
 
 ```powershell
-.\mvnw.cmd "-Dtest=AutoPlayProfileTest,MissionSelectionTest,AutoPlayCliTest,AutoPlayPostgresTest,AutoPlayTerminationPostgresTest,AutoPlayReputationPostgresTest,ReputationPostgresTest" test
+.\mvnw.cmd "-Dtest=AutoPlayProfileTest,MissionSelectionTest,UpgradePurchaseRuleTest,AutoPlayCliTest,AutoPlayPostgresTest,AutoPlayUpgradesPostgresTest,AutoPlayTerminationPostgresTest,AutoPlayReputationPostgresTest,ReputationPostgresTest" test
 ```
 
 ### Automated reputation

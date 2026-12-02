@@ -39,6 +39,7 @@ return ResponseEntity.ok(response);
 
 ## Automated workflows
 
+- Pass strategy settings from the profile when profiles may tune them independently. For example, a delivery profile supplies the retry interval and priority to its retry rule. Document what omitting a setting means and test that case.
 - Give execution, confirmed state transitions, and reporting identifiable owners. For example, `DeliveryRunner` selects a command and decides when to stop, `DeliveryActionExecutor` calls the workflow service, and `DeliveryRunState` applies confirmed results. Build one read-only decision view from run state per arbitration pass. A skipped step can be recorded in reporting or progress without an executable command.
 - Keep formatting and event types in a reporting package when CLI and HTTP share them. For example, `delivery.reporting` may use decision commands and confirmed data. The runner and adapters use reporting without introducing a dependency from reporting back to execution.
 - When the same settings travel together through a workflow, give the group a name. For example, pass `DeliveryOptions` and `events` to `run` and `dispatch`. Put the delivery settings in `DeliveryOptions` and keep the event consumer visible at the call site.

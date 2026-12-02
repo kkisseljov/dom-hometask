@@ -10,8 +10,7 @@ import java.util.Optional;
 
 /**
  * Prioritizes an affordable healing potion during a one-life episode.
- * A rejected potion in the latest observed Buy suppresses the rule while that purchase remains
- * the latest one at the current life count.
+ * A turn must advance after the previous potion result, including a rejection.
  */
 public final class HealAtOneLife implements DecisionRule {
 
@@ -21,13 +20,10 @@ public final class HealAtOneLife implements DecisionRule {
 
     @Override
     public Optional<Decision> propose(DecisionContext context) {
-        var purchase = context.lastPurchaseAtCurrentLives();
+        Integer lastPotionTurn = context.lastBuyConfirmedTurns().get(POTION_ID);
+        boolean waitedOneTurn = lastPotionTurn == null || context.stats().getTurn() > lastPotionTurn;
 
-        boolean rejectedPotion = purchase != null
-                && !purchase.success()
-                && POTION_ID.equals(purchase.itemId());
-
-        if (context.stats().getLives() != 1 || rejectedPotion) {
+        if (context.stats().getLives() != 1 || !waitedOneTurn) {
             return Optional.empty();
         }
 

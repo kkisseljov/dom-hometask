@@ -17,6 +17,9 @@ public final class EstimatedRewardWithHealingProfile {
     }
 
     public static AutoPlayProfile create(RandomGenerator random) {
-        return new AutoPlayProfile(KEY, List.of(new HealAtOneLife(), new SolveEstimatedRewardMission(random)));
+        return new AutoPlayProfile(KEY, List.of(
+                new HealAtOneLife(),
+                new SolveEstimatedRewardMission(random))
+        );
     }
 }

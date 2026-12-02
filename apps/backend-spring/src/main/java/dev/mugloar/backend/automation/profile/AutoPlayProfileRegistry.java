@@ -16,7 +16,8 @@ public final class AutoPlayProfileRegistry {
             new ProfileEntry(LeastSampledWithHealingProfile.KEY, LeastSampledWithHealingProfile::create),
             new ProfileEntry(Rot13ProbeWithHealingProfile.KEY, Rot13ProbeWithHealingProfile::create),
             new ProfileEntry(ReputationAfterSolveProfile.KEY, ReputationAfterSolveProfile::create),
-            new ProfileEntry(ReputationAfterSolveFiveTurnProfile.KEY, ReputationAfterSolveFiveTurnProfile::create)
+            new ProfileEntry(ReputationAfterSolveFiveTurnProfile.KEY, ReputationAfterSolveFiveTurnProfile::create),
+            new ProfileEntry(EstimatedRewardWithUpgradesProfile.KEY, EstimatedRewardWithUpgradesProfile::create)
     );
 
     private AutoPlayProfileRegistry() {

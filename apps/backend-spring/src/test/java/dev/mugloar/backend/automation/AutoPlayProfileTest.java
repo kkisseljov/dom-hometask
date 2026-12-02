@@ -3,7 +3,6 @@ package dev.mugloar.backend.automation;
 import dev.mugloar.backend.automation.decision.AutoPlayAction;
 import dev.mugloar.backend.automation.decision.Decision;
 import dev.mugloar.backend.automation.decision.DecisionContext;
-import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
 import dev.mugloar.backend.automation.decision.DecisionContext.ShopCapture;
 import dev.mugloar.backend.automation.decision.DecisionRule;
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
@@ -135,11 +134,11 @@ class AutoPlayProfileTest {
         var board = board(List.of(ad("plain", Map.of())));
         var mission = new SolveMission(board.snapshotId(), "plain");
 
-        assertThat(healingAction(0, 50, board, null, null)).isEqualTo(mission);
-        assertThat(healingAction(2, 50, board, null, null)).isEqualTo(mission);
-        assertThat(healingAction(1, 49, board, null, null)).isEqualTo(mission);
-        assertThat(healingAction(1, 50, null, null, null)).isEqualTo(new CaptureShop());
-        assertThat(healingAction(1, 50, board, null, null)).isEqualTo(new CaptureShop());
+        assertThat(healingAction(0, 50, board, null, Map.of())).isEqualTo(mission);
+        assertThat(healingAction(2, 50, board, null, Map.of())).isEqualTo(mission);
+        assertThat(healingAction(1, 49, board, null, Map.of())).isEqualTo(mission);
+        assertThat(healingAction(1, 50, null, null, Map.of())).isEqualTo(new CaptureShop());
+        assertThat(healingAction(1, 50, board, null, Map.of())).isEqualTo(new CaptureShop());
     }
 
     @Test
@@ -150,23 +149,23 @@ class AutoPlayProfileTest {
         var expensive = shop("hpot", 60);
         var otherItem = shop("upgrade", 20);
 
-        assertThat(healingAction(1, 40, null, cheap, null)).isEqualTo(new BuyItem(cheap.shopSnapshotId(), "hpot"));
-        assertThat(healingAction(1, 60, board, expensive, null))
+        assertThat(healingAction(1, 40, null, cheap, Map.of())).isEqualTo(new BuyItem(cheap.shopSnapshotId(), "hpot"));
+        assertThat(healingAction(1, 60, board, expensive, Map.of()))
                 .isEqualTo(new BuyItem(expensive.shopSnapshotId(), "hpot"));
-        assertThat(healingAction(1, 59, board, expensive, null)).isEqualTo(mission);
-        assertThat(healingAction(1, 60, board, otherItem, null)).isEqualTo(mission);
+        assertThat(healingAction(1, 59, board, expensive, Map.of())).isEqualTo(mission);
+        assertThat(healingAction(1, 60, board, otherItem, Map.of())).isEqualTo(mission);
     }
 
     @Test
-    void onlyARejectedPotionInTheCurrentEpisodeSuppressesHealing() {
+    void playsAMissionWhileHealingWaitsForTheNextConfirmedTurn() {
         var board = board(List.of(ad("plain", Map.of())));
         var shop = shop("hpot", 50);
         var buy = new BuyItem(shop.shopSnapshotId(), "hpot");
 
-        assertThat(healingAction(1, 50, board, shop, new ConfirmedPurchase("hpot", false)))
+        assertThat(healingAction(1, 50, board, shop, Map.of("hpot", 8)))
                 .isEqualTo(new SolveMission(board.snapshotId(), "plain"));
-        assertThat(healingAction(1, 50, board, shop, new ConfirmedPurchase("upgrade", false))).isEqualTo(buy);
-        assertThat(healingAction(1, 50, board, shop, new ConfirmedPurchase("hpot", true))).isEqualTo(buy);
+        assertThat(healingAction(1, 50, board, shop, Map.of("upgrade", 8))).isEqualTo(buy);
+        assertThat(healingAction(1, 50, board, shop, Map.of("hpot", 7))).isEqualTo(buy);
     }
 
     @Test
@@ -236,7 +235,7 @@ class AutoPlayProfileTest {
                 mixed,
                 null,
                 null,
-                null,
+                Map.of(),
                 null,
                 List.of(),
                 false
@@ -248,7 +247,7 @@ class AutoPlayProfileTest {
                 mixed,
                 capturedShop,
                 null,
-                null,
+                Map.of(),
                 null,
                 List.of(),
                 false
@@ -304,7 +303,7 @@ class AutoPlayProfileTest {
                 board,
                 capture,
                 null,
-                null,
+                Map.of(),
                 null,
                 List.of(),
                 false
@@ -316,7 +315,7 @@ class AutoPlayProfileTest {
             int gold,
             NoticeBoard board,
             ShopResponse shop,
-            ConfirmedPurchase purchase
+            Map<String, Integer> lastBuyTurns
     ) {
         var capture = shop == null ? null : new ShopCapture(shop, 1);
         var decisionContext = new DecisionContext(
@@ -324,8 +323,8 @@ class AutoPlayProfileTest {
                 board,
                 capture,
                 null,
+                lastBuyTurns,
                 null,
-                purchase,
                 List.of(),
                 false
         );

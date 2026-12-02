@@ -3,7 +3,6 @@ package dev.mugloar.backend.automation;
 import dev.mugloar.backend.analytics.difficulty.MissionDifficulty;
 import dev.mugloar.backend.automation.decision.AutoPlayAction;
 import dev.mugloar.backend.automation.decision.DecisionContext;
-import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
 import dev.mugloar.backend.automation.decision.DecisionContext.ShopCapture;
 import dev.mugloar.backend.automation.reporting.RunnerEvent;
 import dev.mugloar.backend.game.board.BoardAd;
@@ -15,7 +14,9 @@ import dev.mugloar.backend.game.shop.ShopResponse;
 import lombok.Getter;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -38,8 +39,7 @@ final class AutoPlayRunState {
     private ShopCapture shop;
     private Integer lastBuyDispatchTurn;
 
-    // Keep a list of confirmed attempts if a profile needs to remember several purchases at the same life count.
-    private ConfirmedPurchase lastPurchaseAtCurrentLives;
+    private final Map<String, Integer> lastBuyConfirmedTurns = new HashMap<>();
 
     @Getter
     private ReputationObservation latestReputation;
@@ -147,16 +147,12 @@ final class AutoPlayRunState {
     }
 
     /**
-     * Applies the committed Buy result and records the turn before dispatch for the purchase interval.
+     * Applies the committed Buy and records both the dispatch turn and the confirmed result turn.
      */
-    void confirmBuy(GameSession session, int dispatchTurn, ConfirmedPurchase purchase) {
-        boolean sameLives = stats.getLives().equals(session.getStats().getLives());
+    void confirmBuy(GameSession session, int dispatchTurn, String itemId) {
         applyMutation(session);
         lastBuyDispatchTurn = dispatchTurn;
-
-        if (sameLives) {
-            lastPurchaseAtCurrentLives = purchase;
-        }
+        lastBuyConfirmedTurns.put(itemId, stats.getTurn());
     }
 
     /**
@@ -168,8 +164,8 @@ final class AutoPlayRunState {
                 board,
                 shop,
                 lastBuyDispatchTurn,
+                Map.copyOf(lastBuyConfirmedTurns),
                 latestReputation,
-                lastPurchaseAtCurrentLives,
                 missionDifficulties,
                 reputationMeasurementPending
         );
@@ -194,10 +190,6 @@ final class AutoPlayRunState {
      * Replaces confirmed stats and records the first observed turn at or above the score target.
      */
     private void applyStats(GameStats confirmed) {
-        if (stats != null && !stats.getLives().equals(confirmed.getLives())) {
-            lastPurchaseAtCurrentLives = null;
-        }
-
         stats = confirmed;
         if (firstTargetTurn == null && stats.getScore() >= 1_000) {
             firstTargetTurn = stats.getTurn();
