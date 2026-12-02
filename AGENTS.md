@@ -1,52 +1,32 @@
 # Repository Guidance
 
-## Start with the task
+## Before editing
 
-- Read [README.md](README.md) for scope, setup, and checks. Read the relevant parts of [DOMAIN.md](DOMAIN.md) and inspect the target code before editing.
-- Distinguish assignment requirements, agreed decisions, proposals, and current behavior. Surface conflicts or ambiguities that affect acceptance. Take routine implementation decisions within the agreed scope and report material assumptions.
-- Before changing an agreed decision or preparing a handoff, check the affected requirements and workflows. Call out any conflict and its practical consequence where the decision is being reviewed.
-- Preserve user edits and keep changes focused on the current task. Write repository documentation in English. Use portable examples such as `HomePage` and `UserProfile` in reusable conventions.
-- When adding an application or build tool, check ignore rules for its generated output and local build artifacts.
+- Read [README.md](README.md) for setup and checks, [PLAN.md](PLAN.md) for scope and status, and the relevant contract in [DOMAIN.md](DOMAIN.md). Inspect the code and the conventions for the affected application. [Spring](apps/backend-spring/AGENTS.md) · [Vue](apps/frontend-vue/AGENTS.md)
+- Distinguish requirements, agreed decisions and current behavior. Raise any conflict that affects acceptance or materially changes the work. Resolve routine choices within the agreed scope and report material assumptions.
+- Prefer existing project patterns and standard framework behavior. Before proposing custom logic or stronger guarantees, identify the concrete failure it prevents and whether it matters to this task.
+- Preserve user edits and keep the diff focused. Write repository documentation in English. When introducing a new application or tool, check ignore rules for generated output.
 
 ## Handoff and review
 
-- Keep one main session, two separate review sessions (Spring and Vue), and a fresh implementation session for each task. This keeps each agent's limited context focused on its responsibilities. Record decisions and handoff evidence in the relevant repository documents so a replacement session can resume the work.
-- The main session owns `DOMAIN.md`, `PLAN.md`, shared documentation, and contract decisions. Check the implementation against domain and assignment requirements. Review the test scenarios, assertions, and execution results. Check whether the tests cover the main workflow and consequential failures and whether their assertions establish the expected behavior, including persisted state when it matters for acceptance. Record coverage gaps and the acceptance decision with the developer.
-- The Spring and Vue reviewers each own code quality and technical review for their stack. Write an English implementation brief, review the implementer's report, diff, and tests, and prepare an English polishing brief. Return agreed fixes to the original implementation session when available. After reviewing the fixes, send the main session the entry points, checks actually run, unresolved findings, and any contract decisions needed.
-- Each reviewer owns their stack's `AGENTS.md`. After polishing, turn recurring findings into checkable rules with short reusable examples. On the next task, check whether the fresh implementation session applied the updated guidance and refine rules that still need clarification.
-- Give each fresh implementation session a brief with the target application, expected behavior, acceptance criteria, references, and decisions reserved for review. Use the review to assess how well a fresh session can work from the brief and repository instructions. Use a stack-specific skill when applicable. Ask for a title with the stack and task ID when the editor supports it, such as `Java Spring — S2-01`.
-- Keep each reviewer focused on their stack and task. Load the relevant brief, contract section, changed files, and tests. Bring shared decisions to the main session and use the agreed contract to coordinate across stacks.
-- For a change that affects both stacks, complete the backend work and finalize its observable contract first. If Vue needs to adapt, add a separate frontend task in `PLAN.md` after the backend contract is final. Link the agreed contract and response examples in that brief so the Vue reviewer can work from them.
-- Check that a developer can find the entry point, follow the behavior from a bounded set of files, and verify it through the repository and diff.
+Keep one main session, one persistent Spring review session, one persistent Vue review session, and a fresh implementation session for each task. This keeps each session's limited context focused. Record decisions and verification in repository documents so work can resume after a session is lost.
 
-## Organize for navigation
+- **Main session.** Own `DOMAIN.md`, `PLAN.md`, shared documentation and contract decisions. Check the implementation against the assignment and agreed behavior. Read the test scenarios and assertions alongside the results. Verify that they establish the expected behavior for the main workflow and consequential failures, including committed state where relevant. Record the acceptance decision and coverage gaps with the developer.
+- **Reviewers.** Own technical quality and the conventions for their stack. Write the implementation brief in English. Review the report, diff and tests. Check whether a developer can find the entry point, follow the workflow and verify it from the diff. Send agreed fixes in an English polishing brief to the original implementer when available. Send the main session the entry points, checks actually run, unresolved findings and contract decisions. Use each fresh implementation to check whether the brief and conventions were sufficient. Turn recurring findings into checkable rules with short, portable examples and check their application on the next task.
+- **Implementers.** Start each task from the brief and repository guidance. The brief identifies the target app, expected behavior, failure cases, acceptance criteria, references and decisions reserved for review. Include one example of the main workflow and one consequential failure when the sequence matters. Use a stack-specific skill when applicable and give the session a stack and task title if supported, such as `Java Spring — S2-01`.
 
-- Read the conventions for the affected application, [Spring](apps/backend-spring/AGENTS.md) or [Vue](apps/frontend-vue/AGENTS.md).
-- Name capabilities with terms a developer would search for. Give each capability an identifiable entry point. Keep related rules and implementation details close to their owner and explain non-obvious placement or ordering at the call site.
-- Near the affected code, document non-obvious assumptions and explain why they matter. Use a `TODO` for concrete follow-up work outside the current task. Describe what to revisit and when, and reference the task ID if one exists. Raise uncertainties that affect current correctness or the agreed contract during review.
-- Use `app`, `features`, `core`, and `assets` as the starting point for frontend source organization. Application pages own routes, navigation, and page-level orchestration. Features own reusable product capabilities and receive navigation actions from the application as needed. Core holds product-independent UI and infrastructure. Assets hold static resources. Keep dependencies explicit and acyclic.
-- Organize backend code by business capability with discoverable entry points. Make ownership of validation, authorization, persistence, and transactions visible. Choose internal boundaries based on concrete workflows and stack conventions. Introduce abstractions when a current responsibility justifies them.
-- Keep stack-specific conventions and examples close to the implementation. Record why a material convention exists and how it can be checked.
+For changes across both stacks, finalize the backend contract first. If Vue needs to adapt, track it as a separate task and link the accepted contract and response examples in its brief.
 
-## Code readability
+## Code organization and readability
 
-- If a function or constructor call has more than three arguments, put each argument on its own line and put the closing parenthesis on the following line. Apply the same rule to parameter declarations and to arrays, JSON objects, and TypeScript type declarations with more than three entries. This keeps ordering visible and lets diffs identify individual changes.
-- Aim for a line width of about 115 characters, including indentation. Use the same multiline layout for calls and declarations with three or fewer arguments when the single-line form exceeds that width.
-- Give a non-obvious validation a name that states what it checks. Break long compound conditions into named boolean expressions that describe each part of the validation.
-- Separate successive groups of related operations with one blank line. Aim for blocks of roughly five to seven lines where it helps the reader follow the flow.
-
-```java
-return createUserProfile(
-        userId,
-        displayName,
-        locale,
-        timeZone
-);
-```
+- Organize code around capabilities with searchable names and clear entry points. Keep related logic close to its owner and dependencies explicit and acyclic. Use the affected application's conventions for package and folder structure.
+- Document consequential assumptions and ordering where they apply. Use a `TODO` for concrete deferred work and include the task ID when one exists.
+- Put each argument, parameter or entry on its own line when a call, declaration, array, JSON object or TypeScript type has more than three entries or exceeds about 115 characters including indentation. Put the closing delimiter on its own line.
+- Name non-obvious validations and break long conditions into named checks. Use blank lines to group related operations.
+- Keep Java try-with-resources headers short. Put long initializers just before their own resource scope. Initialize dependent resources inside the enclosing scope so a failure still closes resources already opened.
 
 ## Verification and documentation
 
-- Verify through the normal application entry points. Prioritize the main workflow and consequential failure cases. Use disposable data for checks that write or delete records.
-- In multi-step tests, use short comments to identify the purpose of each major block so the scenario can be understood by scanning the comments. Group related assertions and separate groups with blank lines. For longer fluent chains, put each call after the receiver on its own line.
-- Keep try-with-resources headers short. Declare long resource initializers immediately before their own resource scope. Open dependent resources inside the enclosing scope so an initialization failure still closes previously opened resources.
-- Keep README setup and verification commands aligned with the implementation. Record substantive business decisions in DOMAIN.md. Document relevant verification gaps before handoff.
+- Verify through the normal entry point and exercise the main workflow and consequential failures. Use disposable data for checks that write or delete records.
+- In multi-step tests, use short comments for major phases, group related assertions and put longer fluent chains on separate lines. Reuse stable test fixtures and keep values that explain the scenario visible at the call site.
+- Keep setup and verification commands current in the READMEs. Record substantive behavior and contract decisions in `DOMAIN.md`, and status, acceptance evidence and remaining work in `PLAN.md`.

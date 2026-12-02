@@ -1,13 +1,25 @@
 # Spring gameplay and persistence
 
-Use JDK 25 and Docker Compose. Run these commands from `apps/backend-spring`.
+[Run locally](#run-locally) · [Verify the backend](#verification-on-disposable-postgresql) ·
+[Automated play](#automated-play) · [Class map](#class-map) · [Database schema](#database-schema) ·
+[Database maintenance](#database-maintenance) · [Exchange archive](#game-api-client-and-exchange-archive)
+
+## Run locally
+
+Use JDK 25 and Docker Compose. From `apps/backend-spring`, start PostgreSQL and Spring.
 
 ```powershell
 docker compose up -d --wait postgres
 .\mvnw.cmd spring-boot:run
 ```
 
-In IntelliJ, import `pom.xml` as a Maven project, select JDK 25, set the application run configuration working directory to the repository root, and run `dev.mugloar.backend.BackendApplication` with the VM option `-Duser.timezone=UTC`. Maven also runs the application from the repository root so manual play and the CLI share the same archive directory. Maven sets the same VM option for the application and tests because PostgreSQL JDBC sends the JVM time zone during connection startup and the container can reject legacy host time zone names. PostgreSQL listens on loopback. Set `POSTGRES_PORT` for both Compose and Spring if port 5432 is in use. Spring applies the [Liquibase master changelog](src/main/resources/db/changelog/db.changelog-master.xml) and then Hibernate validates the mapping. Spring initializes session, board, solve, and shop persistence at startup.
+Spring applies the [Liquibase master changelog](src/main/resources/db/changelog/db.changelog-master.xml) and then Hibernate validates the schema. PostgreSQL listens on loopback. If port 5432 is in use, set `POSTGRES_PORT` for both Compose and Spring.
+
+### IntelliJ application setup
+
+Import `pom.xml` as a Maven project and select JDK 25. Run `dev.mugloar.backend.BackendApplication` with the working directory set to the repository root and VM option `-Duser.timezone=UTC`.
+
+Maven also launches Spring from the repository root so manual and automated sessions share the same `.game-exchanges` directory. Maven sets the UTC option for the application and tests because PostgreSQL JDBC sends the JVM time zone on connection and PostgreSQL can reject legacy host time zone names.
 
 ## Verification on disposable PostgreSQL
 
@@ -17,9 +29,9 @@ Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker runn
 .\mvnw.cmd clean test
 ```
 
-Expect 116 passing tests. Testcontainers starts fresh `postgres:17.12` containers, chooses the JDBC ports and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
+Expect 117 passing tests. Testcontainers starts fresh `postgres:17.12` containers, chooses the JDBC ports and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
-For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Set the working directory to `apps/backend-spring` so the autoplay suite can read the verification SQL. Leave database environment variables unset and run the JUnit configuration.
+For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Autoplay verification SQL is loaded from the test classpath. Leave database environment variables unset and run the JUnit configuration.
 
 The [startup suite](src/test/java/dev/mugloar/backend/persistence/LiquibaseChangelogPostgresTest.java) verifies a clean install of 14 Liquibase changesets and upgrades from 12 and 13 changesets. The pre-rename upgrade preserves profile keys and nulls when the session column becomes `profile_version`. The pre-snapshot upgrade populates uncalculated seed rows and preserves local calculations. Each case validates the Hibernate mapping at startup and checks that a restart leaves Liquibase history, including checksums, unchanged.
 
@@ -30,53 +42,34 @@ Run the PostgreSQL HTTP suites with the selector below, or use one class name to
 - [Session and board](src/test/java/dev/mugloar/backend/game/SessionBoardPostgresTest.java)
 - [Saved session pagination](src/test/java/dev/mugloar/backend/game/SavedSessionHistoryPostgresTest.java)
 - [Solve and history](src/test/java/dev/mugloar/backend/game/SolvePostgresTest.java)
-- [Shop and purchase history](src/test/java/dev/mugloar/backend/game/ShopPurchasePostgresTest.java)
+- [Shop catalog](src/test/java/dev/mugloar/backend/game/ShopCatalogPostgresTest.java)
+- [Purchase history](src/test/java/dev/mugloar/backend/game/ShopPurchasePostgresTest.java)
 - [Reputation and observation history](src/test/java/dev/mugloar/backend/game/ReputationPostgresTest.java)
 - [Shared action contention](src/test/java/dev/mugloar/backend/game/GameActionContentionPostgresTest.java)
 
 ```powershell
-.\mvnw.cmd "-Dtest=SessionBoardPostgresTest,SavedSessionHistoryPostgresTest,SolvePostgresTest,ShopPurchasePostgresTest,ReputationPostgresTest,GameActionContentionPostgresTest" test
-```
-
-## Encoded board ad backfill
-
-Run the disposable PostgreSQL verification before scheduling backfill on the intended database. These suites test the archived Base64 and ROT13 fixtures, committed updates, skip reports, rerun safety, and rollback on a forced database write failure.
-
-```powershell
-.\mvnw.cmd "-Dtest=BoardAdDecoderTest,BoardAdBackfillPostgresTest,LiquibaseChangelogPostgresTest" test
-```
-
-For maintenance, stop gameplay and imports, confirm Spring is pointed at the intended PostgreSQL database, and run the [backfill command](src/main/java/dev/mugloar/backend/game/board/BoardAdBackfillCli.java) from `apps/backend-spring` with that database running.
-
-```powershell
-.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--normalize-encoded-board-ads"
-```
-
-The command runs in a non-web context and reports counts after commit. Malformed, unsupported, or colliding encoded rows retain their stored fields. Each skip reports the local ad, session, and snapshot UUIDs, the Messages exchange UUID, and the reason. A write failure exits nonzero and rolls back the backfill. Run this command separately from autoplay, profile listing, and difficulty refresh.
-
-The saved local ad UUID and its Solve attempt links are retained. Solve History displays the updated ad ID and message, and the NDJSON archive retains the upstream response. Reload any board opened before maintenance after restarting gameplay. Run the difficulty refresh separately after the backfill commits.
-
-## Mission difficulty catalog
-
-On startup, Liquibase fills uncalculated seed rows with a bundled snapshot from project runs and preserves any existing calculations. The server exposes the saved catalog at `GET /api/v1/analytics/mission-difficulties` under the [mission difficulty HTTP contract](../../DOMAIN.md#mission-difficulty-http-contract). The GET reads the latest committed calculation.
-
-With PostgreSQL running, use `--refresh-mission-difficulty` to recompute the catalog from local committed Solve attempts. This can replace the bundled estimates.
-
-```powershell
-.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--refresh-mission-difficulty"
-```
-
-Refresh discovers nonblank labels on plain and successfully normalized ads, including labels with no attempts. Each outcome is attributed through the exact saved ad UUID and grouped by its stored label. Ads that remain encoded are excluded from discovery and counting. The estimate uses successes and failures, with unknown outcomes reported as a separate count.
-
-The command runs in a non-web context and reports the number of labels after the refresh commits. A failure exits nonzero. Run it separately from autoplay.
-
-Run the focused refresh, HTTP, and migration restart checks from the same directory.
-
-```powershell
-.\mvnw.cmd "-Dtest=MissionDifficultyPostgresTest,LiquibaseChangelogPostgresTest" test
+.\mvnw.cmd "-Dtest=SessionBoardPostgresTest,SavedSessionHistoryPostgresTest,SolvePostgresTest,ShopCatalogPostgresTest,ShopPurchasePostgresTest,ReputationPostgresTest,GameActionContentionPostgresTest" test
 ```
 
 ## Automated play
+
+### Automated play HTTP stream
+
+`GET /api/v1/autoplay/profiles` lists profile keys. With Spring and PostgreSQL running, launch a profile and display each line as it arrives.
+
+```powershell
+'{"profile":"random-with-healing-v1"}' | curl.exe -N -H "Content-Type: application/json" --data-binary "@-" http://localhost:8080/api/v1/autoplay/runs
+```
+
+A valid run returns a UTF-8 plain-text stream with `Cache-Control: no-store`. Read through the terminal `SUMMARY ` line for the final outcome. A competing launch returns a single `RUN_IN_PROGRESS` summary. A response that ends before `SUMMARY ` is incomplete.
+
+The stream uses Spring Boot's MVC application task executor. The MVC async request timeout is disabled by default so a long run can continue while the connection stays open. Individual upstream requests still use the configured game API timeouts. The runner observes a client disconnect when a write or flush fails. It records any still-active session as interrupted under the shared run lease before allowing another launch.
+
+```powershell
+.\mvnw.cmd "-Dtest=AutoPlayStreamPostgresTest,AutoPlayPostgresTest,AutoPlayTerminationPostgresTest,AutoPlayCliTest,AutoPlayLineFormatterTest" test
+```
+
+### Launch from the CLI
 
 List the available profiles from `apps/backend-spring`. Listing needs no database or upstream connection.
 
@@ -92,6 +85,8 @@ docker compose up -d --wait postgres
 ```
 
 The CLI uses a non-web Spring context. One automated run can hold the database-wide lease at a time. The default pause is 200 ms between upstream actions. Append `--autoplay-delay-ms=<milliseconds>` inside the Maven application arguments to configure it.
+
+The CLI and HTTP launchers share the [profile registry](src/main/java/dev/mugloar/backend/automation/profile/AutoPlayProfileRegistry.java) and [runner](src/main/java/dev/mugloar/backend/automation/AutoPlayRunner.java). Profiles compose rules that propose commands from confirmed state. The runner picks a command and uses the same gameplay services as manual play.
 
 `random-with-shop-v2` can buy from turn 5 and waits at least five confirmed turns after the turn at which it dispatched its last Buy. A valid rejection counts as an attempt. When no offer is affordable, the player continues solving and reconsiders after the next confirmed outcome. Shop offers are reused across purchases.
 
@@ -119,11 +114,17 @@ Launch the data-collection profile to gather outcomes for underrepresented diffi
 
 This profile uses the same healing rule and favors eligible unencoded ads with the fewest saved attempts for their exact label. It totals successes, failures, and unknown outcomes and treats an unseen nonblank label as having zero attempts. It chooses randomly among tied ads or across all eligible ads when every eligible label is blank or missing. Counts stay fixed during a run. Refresh the catalog between sampling batches to incorporate new outcomes.
 
-For every profile, the runner reads the saved difficulty catalog once under the run lease after Start commits and before the first decision. An empty catalog allows play. A failed Start skips the read. If the read fails, the CLI exits with status 1 and reports `MISSION_DIFFICULTY_READ_FAILED`, the saved session ID, and the confirmed Start stats in the usual summary. Start is the only upstream call in that case.
+### Run output and exit status
 
-The CLI logs a saved `START`, each winning `DECISION` before dispatch, and each confirmed `RESULT` at INFO. The session ID appears on `START` and `SUMMARY`. Board lines omit stats and reputation. A board result uses `ID`, `M`, `R`, and `E` for the ad ID, a mission preview of at most 10 characters, advertised reward, and saved probability rounded to two decimal places. Ads are separated by ` | `. `E=unknown` covers unavailable estimates and ads that remain encoded. The final autoplay message begins with `SUMMARY ` and contains the saved session ID when available, the stop reason, final confirmed stats, and the first confirmed turn at or above 1,000 points. Running out of lives or eligible missions exits successfully, including below 1,000. An execution failure exits nonzero. The Maven and IntelliJ launch instructions use the root `.game-exchanges` directory for both manual and automated sessions. The NDJSON `playMode` field identifies the mode.
+After Start commits, the runner loads the saved difficulty catalog once under the run lease and uses it for the rest of the run. An empty catalog allows play. If the read fails, Start is the only upstream call. The CLI exits with status 1 and reports `MISSION_DIFFICULTY_READ_FAILED` with the saved session ID and confirmed Start stats.
 
-Action lines show details before ` | ` and the confirmed stats. `DECISION` includes the reason, and `RESULT` includes the outcome and any error. Displayed reputation uses up to two decimal places. Enable the CLI logger at DEBUG to include the legacy JSON action and summary envelopes with the original precision.
+The CLI and HTTP stream share the [reporting formatter](src/main/java/dev/mugloar/backend/automation/reporting/AutoPlayLineFormatter.java).
+
+- `START` reports the saved session and profile. `DECISION` shows the selected action and reason before dispatch. `RESULT` shows the confirmed outcome and any error. Action details precede the ` | ` separator and confirmed stats. Displayed reputation uses up to two decimal places.
+- Board captures omit stats and reputation. The result uses `ID`, `M`, `R`, and `E` for ad ID, mission preview of up to 10 characters, advertised reward, and saved probability rounded to two decimal places. Ads are separated by ` | `. `E=unknown` covers unavailable estimates and ads that remain encoded.
+- The final `SUMMARY ` line includes the saved session ID when available, the stop reason, the final confirmed stats, and the first confirmed turn at or above 1,000 points. Running out of lives or eligible missions exits successfully at any score. An execution failure exits nonzero.
+
+Enable the CLI logger at DEBUG to include the JSON action and summary envelopes with their original precision. The NDJSON archive identifies manual and automated sessions by `playMode`.
 
 ```powershell
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--autoplay --profile=random-with-healing-v1 --logging.level.dev.mugloar.backend.automation.AutoPlayCli=DEBUG"
@@ -132,23 +133,7 @@ Action lines show details before ` | ` and the confirmed stats. `DECISION` inclu
 The focused automation suites exercise the profile, the CLI, and the real gameplay workflows with Testcontainers PostgreSQL and a loopback upstream.
 
 ```powershell
-.\mvnw.cmd "-Dtest=AutoPlayProfileTest,AutoPlayCliTest,AutoPlayPostgresTest,ReputationPostgresTest" test
-```
-
-### Automated play HTTP stream
-
-`GET /api/v1/autoplay/profiles` lists profile keys. With Spring and PostgreSQL running, launch a profile and display each line as it arrives.
-
-```powershell
-'{"profile":"random-with-healing-v1"}' | curl.exe -N -H "Content-Type: application/json" --data-binary "@-" http://localhost:8080/api/v1/autoplay/runs
-```
-
-A valid run returns a UTF-8 plain-text stream with `Cache-Control: no-store`. Read through the terminal `SUMMARY ` line for the final outcome. A competing launch returns a single `RUN_IN_PROGRESS` summary. A response that ends before `SUMMARY ` is incomplete.
-
-The stream uses Spring Boot's MVC application task executor. The MVC async request timeout is disabled by default so a long run can continue while the connection stays open. Individual upstream requests still use the configured game API timeouts. The runner observes a client disconnect when a write or flush fails. It records any still-active session as interrupted under the shared run lease before allowing another launch.
-
-```powershell
-.\mvnw.cmd "-Dtest=AutoPlayStreamPostgresTest,AutoPlayPostgresTest,AutoPlayCliTest,AutoPlayLineFormatterTest" test
+.\mvnw.cmd "-Dtest=AutoPlayProfileTest,MissionSelectionTest,AutoPlayCliTest,AutoPlayPostgresTest,AutoPlayTerminationPostgresTest,AutoPlayReputationPostgresTest,ReputationPostgresTest" test
 ```
 
 ### Automated reputation
@@ -172,13 +157,129 @@ Launch the opt-in profile with the same database setup.
 
 Healing takes priority. The profile otherwise tries the first successfully normalized ROT13 ad on the current board and falls back to random unencoded missions while waiting for one.
 
-Run the [read-only PostgreSQL query](sql/verify-rot13-probe-attempts.sql) to find candidate attempts. In the repository root, open `.game-exchanges/<sessionId>.ndjson` and use the returned Messages and Solve exchange IDs to find the original ad, the actual dispatched path, and the upstream response body. A valid Solve response, including `success: false`, confirms that upstream accepted the ID. An HTTP status alone can be inconclusive. A null `success` means the game outcome is unknown.
+Run the [read-only PostgreSQL query](src/test/resources/sql/automation/verify-rot13-probe-attempts.sql) to find candidate attempts. In the repository root, open `.game-exchanges/<sessionId>.ndjson` and use the returned Messages and Solve exchange IDs to find the original ad, the actual dispatched path, and the upstream response body. A valid Solve response, including `success: false`, confirms that upstream accepted the ID. An HTTP status alone can be inconclusive. A null `success` means the game outcome is unknown.
+
+## Class map
+
+Package names are relative to `dev.mugloar.backend`. The table shows the main entry points and the workflows they own.
+
+| Package | Responsibility | Main classes |
+| --- | --- | --- |
+| `dev.mugloar.backend` | Starts the HTTP application or routes a command to its CLI. | [BackendApplication](src/main/java/dev/mugloar/backend/BackendApplication.java) |
+| `game` | Manual HTTP entry point for Start, Messages, Solve, Shop, Buy, and reputation investigation. | [GameController](src/main/java/dev/mugloar/backend/game/GameController.java) |
+| `game.session` | Starts sessions and serves saved session details and paginated history. | [GameSessionService](src/main/java/dev/mugloar/backend/game/session/GameSessionService.java), [GameSessionController](src/main/java/dev/mugloar/backend/game/session/GameSessionController.java) |
+| `game.board` | Captures the current notice board and normalizes encoded ads during capture or backfill. | [BoardService](src/main/java/dev/mugloar/backend/game/board/BoardService.java), [BoardAdBackfillCli](src/main/java/dev/mugloar/backend/game/board/BoardAdBackfillCli.java) |
+| `game.solve` | Submits missions against the selected board and serves saved attempts. | [SolveService](src/main/java/dev/mugloar/backend/game/solve/SolveService.java), [SolveHistoryController](src/main/java/dev/mugloar/backend/game/solve/SolveHistoryController.java) |
+| `game.shop` | Captures shop offers and selects the current shop snapshot. | [ShopService](src/main/java/dev/mugloar/backend/game/shop/ShopService.java) |
+| `game.purchase` | Buys from the selected shop snapshot and serves saved purchase attempts. | [PurchaseService](src/main/java/dev/mugloar/backend/game/purchase/PurchaseService.java), [PurchaseHistoryController](src/main/java/dev/mugloar/backend/game/purchase/PurchaseHistoryController.java) |
+| `game.reputation` | Investigates reputation and serves saved observations. | [ReputationService](src/main/java/dev/mugloar/backend/game/reputation/ReputationService.java), [ReputationHistoryController](src/main/java/dev/mugloar/backend/game/reputation/ReputationHistoryController.java) |
+| `automation` | Launches and runs automated games. The runner owns pacing, the run lease, and stop conditions. | [AutoPlayController](src/main/java/dev/mugloar/backend/automation/AutoPlayController.java), [AutoPlayCli](src/main/java/dev/mugloar/backend/automation/AutoPlayCli.java), [AutoPlayRunner](src/main/java/dev/mugloar/backend/automation/AutoPlayRunner.java) |
+| `automation.profile`, `automation.rules`, `automation.decision` | Compose versioned profiles from reusable rules. Rules propose commands from the same confirmed state. | [AutoPlayProfileRegistry](src/main/java/dev/mugloar/backend/automation/profile/AutoPlayProfileRegistry.java), [DecisionContext](src/main/java/dev/mugloar/backend/automation/decision/DecisionContext.java) |
+| `automation.reporting` | Represents decisions, results, and summaries and formats the lines shared by CLI and HTTP. | [AutoPlayLineFormatter](src/main/java/dev/mugloar/backend/automation/reporting/AutoPlayLineFormatter.java) |
+| `analytics.difficulty` | Serves saved difficulty estimates and refreshes them from committed Solve attempts. | [MissionDifficultyController](src/main/java/dev/mugloar/backend/analytics/difficulty/MissionDifficultyController.java), [MissionDifficultyCli](src/main/java/dev/mugloar/backend/analytics/difficulty/MissionDifficultyCli.java), [MissionDifficultyService](src/main/java/dev/mugloar/backend/analytics/difficulty/MissionDifficultyService.java) |
+| `integration.mugloar` | Sends upstream requests and records exchanges for both play modes. | [MugloarClient](src/main/java/dev/mugloar/backend/integration/mugloar/MugloarClient.java) |
+
+**Manual and automated play share the same gameplay services.** `GameController` calls them for manual requests. The CLI and HTTP autoplay entry points use the same `AutoPlayRunner`, which calls those services for the actions its profile selects. Both modes use the same workflow transactions, snapshot and attempt persistence, Mugloar client, and NDJSON archive. A new profile changes how actions are chosen by composing rules. The gameplay and recording paths stay shared.
+
+## Database schema
+
+The diagram shows the application tables, selected columns, and the planned mission type catalog. Links show the foreign keys that connect saved gameplay records, including the planned classification link.
+
+```mermaid
+erDiagram
+    game_session ||..o{ board_snapshot : captures
+    board_snapshot ||..o{ board_ad : contains
+    board_ad ||..o{ solve_attempt : selected_for
+    "mission_type (planned)" |o..o{ board_ad : classifies
+    game_session ||..o{ shop_snapshot : captures
+    shop_snapshot ||..o{ shop_offer : contains
+    shop_item ||..o{ shop_offer : listed_as
+    shop_offer ||..o{ purchase_attempt : selected_for
+    game_session ||..o{ reputation_observation : records
+
+    game_session {
+        uuid id PK
+        text game_id
+        text profile_version
+        uuid start_exchange_id
+        uuid current_board_id FK
+        uuid current_shop_id FK
+    }
+    board_snapshot {
+        uuid id PK
+        uuid session_id FK
+        uuid exchange_id
+        bigint exchange_order
+    }
+    board_ad {
+        uuid id PK
+        uuid snapshot_id FK
+        text ad_id
+        text difficulty_label
+        boolean encoding_normalized
+    }
+    solve_attempt {
+        uuid id PK
+        uuid board_ad_id FK
+        uuid exchange_id
+        bigint exchange_order
+        boolean success
+    }
+    shop_snapshot {
+        uuid id PK
+        uuid session_id FK
+        bigint exchange_order
+    }
+    shop_item {
+        text id PK
+        text description
+    }
+    shop_offer {
+        uuid id PK
+        uuid snapshot_id FK
+        uuid session_id FK
+        text item_id FK
+        integer cost
+    }
+    purchase_attempt {
+        uuid id PK
+        uuid offer_id FK
+        uuid session_id FK
+        text item_id FK
+        uuid exchange_id
+        bigint exchange_order
+        boolean shopping_success
+    }
+    reputation_observation {
+        uuid id PK
+        uuid session_id FK
+        bigint exchange_order
+        numeric people
+        numeric state
+        numeric underworld
+    }
+    mission_difficulty {
+        text label PK
+        bigint success_count
+        bigint failure_count
+        bigint unknown_count
+        numeric estimated_probability
+        timestamptz calculated_at
+    }
+```
+
+- A session can point to its current board and shop through the nullable `current_board_id` and `current_shop_id` foreign keys. Historical snapshots remain linked through their `session_id`. Each Solve links to the exact saved ad and each Buy to the exact saved offer, including its price.
+- `mission_difficulty` stores aggregates by label. The refresh joins Solve attempts to their saved ads and groups by `difficulty_label`. There is no foreign key from an ad label to the catalog, so a new label can be captured before a refresh.
+- **Planned.** `mission_type` will classify ads by their message patterns. An ad can reference one type or remain unclassified. This would let analytics compare Solve outcomes by mission type as well as by advertised difficulty. See [S4-06 in the plan](../../PLAN.md#stage-4--automated-play-ui-and-session-history).
+- Raw exchanges are kept in [per-session NDJSON files](#game-api-client-and-exchange-archive). The Start reference and exchange IDs correlate database records with those files. For Shop snapshots and reputation observations, the row's primary key is also its archive exchange ID.
+
+See the [Liquibase master changelog](src/main/resources/db/changelog/db.changelog-master.xml) for the full schema and composite foreign keys.
 
 ## Manual gameplay API and service
 
-[GameController](src/main/java/dev/mugloar/backend/game/GameController.java) serves the gameplay routes in the [Stage 1 HTTP API](../../DOMAIN.md#stage-1-http-contract) under `/api/v1/games`. Session and snapshot IDs use [canonical UUID syntax](src/main/java/dev/mugloar/backend/infrastructure/http/binding/CanonicalUuidParser.java). [GameRequestIds](src/main/java/dev/mugloar/backend/game/http/GameRequestIds.java) translates malformed IDs for the gameplay and saved-read controllers. Malformed IDs return `400 INVALID_REQUEST` and unknown session UUIDs return `404 SESSION_NOT_FOUND`. Ad IDs are opaque strings. An explicit board fetch can still dispatch when an active session has zero lives.
+[GameController](src/main/java/dev/mugloar/backend/game/GameController.java) serves the gameplay routes in the [gameplay HTTP API](../../DOMAIN.md#gameplay-http-contract) under `/api/v1/games`. Session and snapshot IDs use [canonical UUID syntax](src/main/java/dev/mugloar/backend/infrastructure/http/binding/CanonicalUuidParser.java). [GameRequestIds](src/main/java/dev/mugloar/backend/game/http/GameRequestIds.java) translates malformed IDs for the gameplay and saved-read controllers. Malformed IDs return `400 INVALID_REQUEST` and unknown session UUIDs return `404 SESSION_NOT_FOUND`. Ad IDs are opaque strings. An explicit board fetch can still dispatch when an active session has zero lives.
 
-[GameSessionService](src/main/java/dev/mugloar/backend/game/session/GameSessionService.java) starts manual games and restores saved state through [GameSessionController](src/main/java/dev/mugloar/backend/game/session/GameSessionController.java). [BoardService](src/main/java/dev/mugloar/backend/game/board/BoardService.java) captures and selects notice boards. [SolveService](src/main/java/dev/mugloar/backend/game/solve/SolveService.java) submits solves and reads saved attempts in archive dispatch order for [SolveHistoryController](src/main/java/dev/mugloar/backend/game/solve/SolveHistoryController.java). Session and history reads use read-only transactions against PostgreSQL.
+[GameSessionService](src/main/java/dev/mugloar/backend/game/session/GameSessionService.java) starts manual games and reads saved state for [GameSessionController](src/main/java/dev/mugloar/backend/game/session/GameSessionController.java). [BoardService](src/main/java/dev/mugloar/backend/game/board/BoardService.java) captures and selects notice boards. [SolveService](src/main/java/dev/mugloar/backend/game/solve/SolveService.java) submits solves and reads saved attempts in archive dispatch order for [SolveHistoryController](src/main/java/dev/mugloar/backend/game/solve/SolveHistoryController.java).
 
 Board capture and solve both lock the session row through commit. Buy, Solve, and reputation investigation use [GameSessionLocks](src/main/java/dev/mugloar/backend/game/session/GameSessionLocks.java) to acquire a transaction-scoped PostgreSQL advisory lock before the session row lock. A competing Solve gets `SOLVE_IN_PROGRESS` and a competing Buy gets `ACTION_IN_PROGRESS` before dispatch. Each dispatched solve saves its attempt, clears the current board, and applies any session changes together. Recorded upstream errors commit before the service returns the error with its attempt ID. The exchange archive is written outside the database transaction. If the database commit fails after dispatch, the archive retains the exchange for future recovery.
 
@@ -202,13 +303,53 @@ The [session](src/test/java/dev/mugloar/backend/game/session/GameSessionServiceT
 
 ## Shop and purchase history
 
-[ShopService](src/main/java/dev/mugloar/backend/game/shop/ShopService.java) captures and selects shop snapshots. [PurchaseService](src/main/java/dev/mugloar/backend/game/purchase/PurchaseService.java) dispatches Buy against the selected shop offer and reads saved purchases for [PurchaseHistoryController](src/main/java/dev/mugloar/backend/game/purchase/PurchaseHistoryController.java). The [Stage 2 HTTP contract](../../DOMAIN.md#stage-2-http-contract-for-review) defines the routes and response examples. Shop IDs match the listing's archive exchange UUID. Each attempt links to the selected offer, which retains its observed name and price.
+[ShopService](src/main/java/dev/mugloar/backend/game/shop/ShopService.java) captures and selects shop snapshots. [PurchaseService](src/main/java/dev/mugloar/backend/game/purchase/PurchaseService.java) dispatches Buy against the selected shop offer and reads saved purchases for [PurchaseHistoryController](src/main/java/dev/mugloar/backend/game/purchase/PurchaseHistoryController.java). The [shop and reputation HTTP contract](../../DOMAIN.md#shop-and-reputation-http-contract) defines the routes and response examples. Shop IDs match the listing's archive exchange UUID. Each attempt links to the selected offer, which retains its observed name and price.
 
 A dispatched Buy clears the current board and keeps the current shop snapshot on success, rejection, and unknown outcome. The attempt and any returned stat changes commit together. A pre-dispatch rejection keeps both snapshots. A successful Shop capture replaces the current snapshot, and a failed capture preserves it. A Buy using a replaced snapshot returns `409 STALE_SELECTION` before dispatch and creates no attempt. A dispatched Solve also clears the board and keeps the current shop available while the session remains eligible. The PostgreSQL HTTP suite includes the Shop and Buy workflows.
 
 ## Reputation and saved observations
 
 [ReputationService](src/main/java/dev/mugloar/backend/game/reputation/ReputationService.java) captures one archived observation per valid investigation. [ReputationHistoryController](src/main/java/dev/mugloar/backend/game/reputation/ReputationHistoryController.java) returns saved observations in dispatch order. Investigation preserves the saved session and both snapshot selections.
+
+## Database maintenance
+
+### Encoded board ad backfill
+
+Run the disposable PostgreSQL verification before scheduling backfill on the intended database. These suites test the archived Base64 and ROT13 fixtures, committed updates, skip reports, rerun safety, and rollback on a forced database write failure.
+
+```powershell
+.\mvnw.cmd "-Dtest=BoardAdDecoderTest,BoardAdBackfillPostgresTest,LiquibaseChangelogPostgresTest" test
+```
+
+For maintenance, stop gameplay and imports, confirm Spring is pointed at the intended PostgreSQL database, and run the [backfill command](src/main/java/dev/mugloar/backend/game/board/BoardAdBackfillCli.java) from `apps/backend-spring` with that database running.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--normalize-encoded-board-ads"
+```
+
+The command runs in a non-web context and reports counts after commit. Malformed, unsupported, or colliding encoded rows retain their stored fields. Each skip reports the local ad, session, and snapshot UUIDs, the Messages exchange UUID, and the reason. A write failure exits nonzero and rolls back the backfill. Run this command separately from autoplay, profile listing, and difficulty refresh.
+
+The saved local ad UUID and its Solve attempt links are retained. Solve History displays the updated ad ID and message, and the NDJSON archive retains the upstream response. Reload any board opened before maintenance after restarting gameplay. Run the difficulty refresh separately after the backfill commits.
+
+### Mission difficulty catalog
+
+On startup, Liquibase fills uncalculated seed rows with a bundled snapshot from project runs and preserves any existing calculations. The server exposes the saved catalog at `GET /api/v1/analytics/mission-difficulties` under the [mission difficulty HTTP contract](../../DOMAIN.md#mission-difficulty-http-contract). The GET reads the latest committed calculation.
+
+With PostgreSQL running, use `--refresh-mission-difficulty` to recompute the catalog from local committed Solve attempts. This can replace the bundled estimates.
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--refresh-mission-difficulty"
+```
+
+Refresh discovers nonblank labels on plain and successfully normalized ads, including labels with no attempts. Each outcome is attributed through the exact saved ad UUID and grouped by its stored label. Ads that remain encoded are excluded from discovery and counting. The estimate uses successes and failures, with unknown outcomes reported as a separate count.
+
+The command runs in a non-web context and reports the number of labels after the refresh commits. A failure exits nonzero. Run it separately from autoplay.
+
+Run the focused refresh, HTTP, and migration restart checks from the same directory.
+
+```powershell
+.\mvnw.cmd "-Dtest=MissionDifficultyPostgresTest,LiquibaseChangelogPostgresTest" test
+```
 
 ## Game API client and exchange archive
 

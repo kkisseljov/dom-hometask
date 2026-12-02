@@ -1,8 +1,6 @@
 # Dragons of Mugloar
 
-A Vue game client backed by Spring and PostgreSQL. Start a game, fetch the notice board, solve an ad, and review saved attempts. Spring records exchanges with the upstream game API in NDJSON.
-
-The assignment covers manual play and automated play, both with a target of at least 1,000 points. The first manual slice is complete. Shop, reputation, and automated play are tracked in [PLAN.md](PLAN.md). See [DOMAIN.md](DOMAIN.md) for requirements and the HTTP contract.
+A full-stack solution for the Visual and Scripting Adventures. Play manually in Vue or launch an automated game from the browser or CLI. Spring runs both modes through the same gameplay services. PostgreSQL stores session history and the data behind the mission difficulty estimates.
 
 ## Run locally
 
@@ -22,16 +20,30 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173). Use **Start new game**, **Load board**, then **Solve**. Reload the game URL to restore the saved stats and history. Starting a game, loading a board, or solving an ad through the running application can call the live game API.
+On Linux or macOS, use `./mvnw` and `npm` in the same commands.
+
+Open [http://localhost:5173](http://localhost:5173). Spring applies the database migrations on startup. Playing a game calls the live Mugloar API.
+
+- **Manual play.** Select **Start new game**, load the board, and choose a mission. Visit the shop to buy items or select **Investigate** to measure reputation. Reopen the game URL to view saved stats and history.
+- **Automated play.** Open **Automated play** from Home, select a profile such as `estimated-reward-with-healing-v1`, and follow the live log through the final summary. For terminal usage, see the [CLI instructions](apps/backend-spring/README.md#launch-from-the-cli).
+- **History and Analytics.** Browse saved sessions, including their latest observed reputation, and inspect measured success rates by mission difficulty. A fresh database has bundled estimates available on startup.
 
 ## Verification
 
-- [Spring setup and PostgreSQL tests](apps/backend-spring/README.md) explains IDE launch, disposable databases, and the exchange archive.
-- [Vue setup and tests](apps/frontend-vue/README.md) lists build, type check, and test commands. Automated Vue tests mock Spring, while manual checks use the running backend.
+- **Spring.** From `apps/backend-spring`, run `./mvnw clean test` or `.\mvnw.cmd clean test` on Windows. Testcontainers provides disposable PostgreSQL when Docker is running. [Spring verification](apps/backend-spring/README.md#verification-on-disposable-postgresql)
+- **Vue.** From `apps/frontend-vue`, run `npm ci`, `npm run build`, `npm run typecheck`, and `npm test`. Vue tests mock Spring. [Vue setup and checks](apps/frontend-vue/README.md)
+
+## How it works
+
+- **Shared gameplay.** Manual HTTP actions and the automated runner use the same services for upstream calls, validation, and persistence. Automated profiles combine rules that propose actions from a shared `DecisionContext`. The runner executes the highest-priority proposal and reevaluates from confirmed state. [Backend class map](apps/backend-spring/README.md#class-map)
+- **Exchange archive.** Spring records each upstream request and response or transport failure in one NDJSON file per local session. This preserves the original exchange and its order for debugging and analysis. [Archive format](apps/backend-spring/README.md#game-api-client-and-exchange-archive)
+- **Snapshot-based history.** A Solve or Buy links to the exact board ad or shop offer selected. This preserves the advertised reward or price as the game changes and lets analytics attribute an outcome to the right observation. [Database schema](apps/backend-spring/README.md#database-schema)
+
+See the [requirements and API contracts](DOMAIN.md) and [implementation status](PLAN.md).
 
 ## Top completed games
 
-These are the ten highest scores recorded in the local database as of December 2, 2026, among sessions with zero confirmed lives. The table shows selected results from live games.
+The ten highest scores in the local database as of December 2, 2026, among live sessions that reached zero confirmed lives. Both manual and automated play reached the 1,000-point target. Profile reliability across independent runs remains unmeasured.
 
 | Score | Final turn | Mode | Profile |
 | ---: | ---: | --- | --- |

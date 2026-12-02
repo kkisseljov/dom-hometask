@@ -1,0 +1,90 @@
+[
+  {
+    "label": "Gamble",
+    "successCount": 64,
+    "failureCount": 56,
+    "unknownCount": 0,
+    "estimatedProbability": 0.53333333333333333333,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Hmmm....",
+    "successCount": 72,
+    "failureCount": 41,
+    "unknownCount": 0,
+    "estimatedProbability": 0.63716814159292035398,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Impossible",
+    "successCount": 0,
+    "failureCount": 287,
+    "unknownCount": 0,
+    "estimatedProbability": 0.00000000000000000000,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Piece of cake",
+    "successCount": 296,
+    "failureCount": 83,
+    "unknownCount": 0,
+    "estimatedProbability": 0.78100263852242744063,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Playing with fire",
+    "successCount": 23,
+    "failureCount": 62,
+    "unknownCount": 0,
+    "estimatedProbability": 0.27058823529411764706,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Quite likely",
+    "successCount": 117,
+    "failureCount": 42,
+    "unknownCount": 0,
+    "estimatedProbability": 0.73584905660377358491,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Rather detrimental",
+    "successCount": 28,
+    "failureCount": 51,
+    "unknownCount": 0,
+    "estimatedProbability": 0.35443037974683544304,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Risky",
+    "successCount": 33,
+    "failureCount": 37,
+    "unknownCount": 0,
+    "estimatedProbability": 0.47142857142857142857,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Suicide mission",
+    "successCount": 9,
+    "failureCount": 205,
+    "unknownCount": 1,
+    "estimatedProbability": 0.04205607476635514019,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Sure thing",
+    "successCount": 74,
+    "failureCount": 60,
+    "unknownCount": 0,
+    "estimatedProbability": 0.55223880597014925373,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  },
+  {
+    "label": "Walk in the park",
+    "successCount": 191,
+    "failureCount": 39,
+    "unknownCount": 1,
+    "estimatedProbability": 0.83043478260869565217,
+    "calculatedAt": "2026-12-02T06:09:45.036373Z"
+  }
+]

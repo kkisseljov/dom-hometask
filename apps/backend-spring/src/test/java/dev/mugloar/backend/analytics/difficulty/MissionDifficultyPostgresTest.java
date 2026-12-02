@@ -8,11 +8,13 @@ import dev.mugloar.backend.game.board.BoardAdBackfillCli;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -33,20 +35,6 @@ import static org.assertj.core.data.Offset.offset;
 class MissionDifficultyPostgresTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String SNAPSHOT_CALCULATED_AT = "2026-12-02T06:09:45.036373Z";
-    private static final String SNAPSHOT = """
-            Gamble|64|56|0|0.53333333333333333333
-            Hmmm....|72|41|0|0.63716814159292035398
-            Impossible|0|287|0|0.00000000000000000000
-            Piece of cake|296|83|0|0.78100263852242744063
-            Playing with fire|23|62|0|0.27058823529411764706
-            Quite likely|117|42|0|0.73584905660377358491
-            Rather detrimental|28|51|0|0.35443037974683544304
-            Risky|33|37|0|0.47142857142857142857
-            Suicide mission|9|205|1|0.04205607476635514019
-            Sure thing|74|60|0|0.55223880597014925373
-            Walk in the park|191|39|1|0.83043478260869565217
-            """;
     private static final String RAW_LABEL = "  new?!  ";
     private static final String DECODED_WITH_ATTEMPTS = "Decoded with attempts";
     private static final String DECODED_WITHOUT_ATTEMPTS = "Decoded only";
@@ -86,8 +74,9 @@ class MissionDifficultyPostgresTest {
 
     private void verifyCatalog(JdbcTemplate database, List<String> springArgs, int port) throws Exception {
         // Compare startup GET against the project export before any local refresh.
+        var expected = expectedSnapshot();
         var actual = readHttp(port);
-        assertCatalogJson(expectedSnapshot(), actual);
+        assertCatalogJson(expected, actual);
         var impossible = actual.get(2).required("estimatedProbability");
         assertThat(impossible.isNumber()).isTrue();
         assertThat(impossible.decimalValue()).isEqualByComparingTo(BigDecimal.ZERO);
@@ -98,7 +87,7 @@ class MissionDifficultyPostgresTest {
         String[] refresh = commandArgs(springArgs, "--refresh-mission-difficulty");
         assertThat(MissionDifficultyCli.execute(refresh)).isZero();
         var first = savedCatalog(database);
-        assertThat(first).extracting(row -> row.get("label")).containsExactlyElementsOf(expectedLabels());
+        assertThat(first).extracting(row -> row.get("label")).containsExactlyElementsOf(expectedLabels(expected));
         assertCounts(first, "Gamble", 2, 1, 1);
         assertCounts(first, "Risky", 0, 1, 0);
         assertCounts(first, "Unknown only", 0, 0, 1);
@@ -150,24 +139,16 @@ class MissionDifficultyPostgresTest {
         }
     }
 
-    private JsonNode expectedSnapshot() {
-        var expected = JSON.createArrayNode();
-        for (String line : SNAPSHOT.lines().toList()) {
-            String[] fields = line.split("\\|");
-            var item = expected.addObject();
-            item.put("label", fields[0]);
-            item.put("successCount", Long.parseLong(fields[1]));
-            item.put("failureCount", Long.parseLong(fields[2]));
-            item.put("unknownCount", Long.parseLong(fields[3]));
-            item.put("estimatedProbability", new BigDecimal(fields[4]));
-            item.put("calculatedAt", SNAPSHOT_CALCULATED_AT);
+    private JsonNode expectedSnapshot() throws IOException {
+        var fixture = new ClassPathResource("fixtures/analytics/mission-difficulty-startup.json");
+        try (var input = fixture.getInputStream()) {
+            return JSON.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(input);
         }
-        return expected;
     }
 
-    private List<String> expectedLabels() {
+    private List<String> expectedLabels(JsonNode startupCatalog) {
         var labels = new ArrayList<String>();
-        expectedSnapshot().forEach(item -> labels.add(item.required("label").textValue()));
+        startupCatalog.forEach(item -> labels.add(item.required("label").textValue()));
         labels.add(DECODED_WITH_ATTEMPTS);
         labels.add(DECODED_WITHOUT_ATTEMPTS);
         labels.add(RAW_LABEL);

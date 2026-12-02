@@ -2,6 +2,11 @@
 
 Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, and verification. Read the applicable HTTP contract in [DOMAIN.md](../../DOMAIN.md). Bring proposed changes to observable behavior to the main project session.
 
+## Capability boundaries
+
+- Name packages for the capability they own. A workflow that calls upstream and saves a snapshot can use `captureBoard`, while a saved read can use `readBoardSnapshots`. Keep the lock, dispatch, and persistence in the service transaction.
+- Keep an external client in an integration package named for the provider. For example, `integration.mugloar.MugloarClient` owns Mugloar calls and exchange capture, while `infrastructure.http.HttpTransport` remains provider-independent.
+
 ## HTTP controllers and records
 
 - Keep routes, status and header handling, and HTTP error translation in the controller. Delegate business rules and transaction ownership to the service. For example, `UserProfileController` delegates an update to `UserProfileService.updateProfile` and maps the result to the HTTP response.
@@ -9,11 +14,6 @@ Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, 
 - Keep input-format parsing separate from HTTP error translation. For example, when a contract requires canonical UUID syntax, a package-private `UuidParser` can parse profile IDs from paths and JSON without depending on Spring or domain exceptions. The controller maps parse failures to the contracted response, and the service handles lookup for valid IDs.
 - Put shared HTTP response wrappers in `infrastructure.http` and domain-independent parsers in `infrastructure.http.binding`. For example, a profile list uses `PageDto<UserProfileResponse>` and supplies its size limits to `PageRequestParser`. The parser has no dependency on the profile feature or its error response.
 - Match Java visibility to how the controller is called. For a controller used through Spring MVC, prefer package-private route and exception handler methods when their HTTP records are package-private. For example, declare `UserProfileResponse profile(...)` without a visibility modifier. If a handler is part of a public Java API, use signature types accessible to its callers.
-
-## Capability boundaries
-
-- Name packages for the capability they own. A workflow that calls upstream and saves a snapshot can use `captureBoard`, while a saved read can use `readBoardSnapshots`. Keep the lock, dispatch, and persistence in the service transaction. The controller handles request binding and response mapping.
-- Keep an external client in an integration package named for the provider. For example, `integration.mugloar.MugloarClient` owns Mugloar calls and exchange capture, while `infrastructure.http.HttpTransport` remains provider-independent.
 - When moving HTTP handlers into separate controllers, reuse request parsing and error translation. For example, game controllers use `GameRequestIds` with `CanonicalUuidParser`. Verify malformed input and the expected error JSON through each affected route.
 
 ## Workflow readability
@@ -23,9 +23,7 @@ Apply the [repository guidance](../../AGENTS.md) for handoff, code readability, 
 - When a method makes several passes over a collection, use brief comments to distinguish each pass when the loop headers look alike. For example, `ProfileImport` first reserves external IDs across the batch and then builds the rows with validated IDs.
 - In a formatter's JavaDoc, show a representative rendered value when field order, separators, or escaping matter. For example, document a delivery update as `RESULT DELIVERED order="42" | attempts=1` and check that the example matches the formatter.
 - Qualify enum values at references in workflow code. For example, use `DeliveryOutcome.REJECTED` and `RunStopReason.INTERRUPTED` so the value's role is visible where it is used. An enum switch already identifies the type in its selector, so its case labels may stay unqualified.
-- When a runner grows, give execution, confirmed state transitions, and reporting identifiable owners. For example, `DeliveryRunner` selects a command and decides when to stop, `DeliveryActionExecutor` calls the workflow service, and `DeliveryRunState` applies confirmed results. Build one read-only decision view from run state per arbitration pass. A report that a step was skipped belongs to reporting or progress, with no executable command.
 - Construct a simple result where its fields are known. For example, `new DeliveryResult(DeliveryOutcome.COMPLETED, receiptId)` keeps the outcome and receipt visible. Extract a helper when it owns a shared policy, such as translating a workflow failure into a result.
-- When the same settings travel together through a workflow, give the group a name. For example, pass `DeliveryOptions` and `events` to `run` and `dispatch`. Put the delivery settings in `DeliveryOptions` and keep the event consumer visible at the call site.
 
 In this example, the guard stays next to the value it checks. The blank line marks the start of response mapping.
 
@@ -38,6 +36,12 @@ if (profile.isEmpty()) {
 var response = UserProfileResponse.from(profile.get());
 return ResponseEntity.ok(response);
 ```
+
+## Automated workflows
+
+- Give execution, confirmed state transitions, and reporting identifiable owners. For example, `DeliveryRunner` selects a command and decides when to stop, `DeliveryActionExecutor` calls the workflow service, and `DeliveryRunState` applies confirmed results. Build one read-only decision view from run state per arbitration pass. A skipped step can be recorded in reporting or progress without an executable command.
+- Keep formatting and event types in a reporting package when CLI and HTTP share them. For example, `delivery.reporting` may use decision commands and confirmed data. The runner and adapters use reporting without introducing a dependency from reporting back to execution.
+- When the same settings travel together through a workflow, give the group a name. For example, pass `DeliveryOptions` and `events` to `run` and `dispatch`. Put the delivery settings in `DeliveryOptions` and keep the event consumer visible at the call site.
 
 ## Workflow transactions
 
