@@ -2,6 +2,12 @@ package dev.mugloar.backend.automation;
 
 import dev.mugloar.backend.analytics.difficulty.MissionDifficultyService;
 import dev.mugloar.backend.automation.decision.AutoPlayAction;
+import dev.mugloar.backend.automation.reporting.AutoPlayActionOutcome;
+import dev.mugloar.backend.automation.reporting.RunnerActionEvent;
+import dev.mugloar.backend.automation.reporting.RunnerEvent;
+import dev.mugloar.backend.automation.reporting.RunnerEventKind;
+import dev.mugloar.backend.automation.reporting.RunnerSummary;
+import dev.mugloar.backend.automation.reporting.RunStopReason;
 import dev.mugloar.backend.game.session.GameSessionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

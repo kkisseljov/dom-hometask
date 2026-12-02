@@ -5,6 +5,7 @@ import dev.mugloar.backend.automation.decision.AutoPlayAction;
 import dev.mugloar.backend.automation.decision.DecisionContext;
 import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
 import dev.mugloar.backend.automation.decision.DecisionContext.ShopCapture;
+import dev.mugloar.backend.automation.reporting.RunnerEvent;
 import dev.mugloar.backend.game.board.BoardAd;
 import dev.mugloar.backend.game.board.BoardService.NoticeBoard;
 import dev.mugloar.backend.game.reputation.ReputationObservation;

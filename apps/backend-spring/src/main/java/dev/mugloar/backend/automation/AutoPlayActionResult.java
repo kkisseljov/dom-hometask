@@ -1,5 +1,7 @@
 package dev.mugloar.backend.automation;
 
+import dev.mugloar.backend.automation.reporting.AutoPlayActionOutcome;
+
 import java.util.UUID;
 
 /**

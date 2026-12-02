@@ -1,5 +1,7 @@
 package dev.mugloar.backend.automation;
 
+import dev.mugloar.backend.automation.reporting.AutoPlayLineFormatter;
+import dev.mugloar.backend.automation.reporting.RunStopReason;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

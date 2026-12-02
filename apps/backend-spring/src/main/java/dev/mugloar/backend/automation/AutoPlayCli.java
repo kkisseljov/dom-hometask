@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import dev.mugloar.backend.BackendApplication;
 import dev.mugloar.backend.automation.profile.AutoPlayProfile;
 import dev.mugloar.backend.automation.profile.AutoPlayProfileRegistry;
+import dev.mugloar.backend.automation.reporting.AutoPlayLineFormatter;
+import dev.mugloar.backend.automation.reporting.RunnerEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;

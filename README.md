@@ -35,6 +35,7 @@ These are the ten highest scores recorded in the local database as of December 2
 
 | Score | Final turn | Mode | Profile |
 | ---: | ---: | --- | --- |
+| 3,438 | 184 | Automated | `estimated-reward-with-healing-v1` |
 | 3,166 | 170 | Automated | `estimated-reward-with-healing-v1` |
 | 2,668 | 159 | Automated | `reputation-after-solve-5-turn-min-v1` |
 | 2,541 | 153 | Automated | `reputation-after-solve-5-turn-min-v1` |
@@ -44,4 +45,3 @@ These are the ten highest scores recorded in the local database as of December 2
 | 2,268 | 137 | Automated | `reputation-after-solve-5-turn-min-v1` |
 | 2,254 | 125 | Automated | `random-with-healing-v1` |
 | 2,096 | 117 | Automated | `least-sampled-with-healing-v1` |
-| 2,046 | 113 | Automated | `least-sampled-with-healing-v1` |

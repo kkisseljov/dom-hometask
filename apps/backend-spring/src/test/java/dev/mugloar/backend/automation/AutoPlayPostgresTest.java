@@ -6,6 +6,11 @@ import dev.mugloar.backend.automation.profile.LeastSampledWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithHealingProfile;
 import dev.mugloar.backend.automation.profile.RandomWithShopProfile;
 import dev.mugloar.backend.automation.profile.Rot13ProbeWithHealingProfile;
+import dev.mugloar.backend.automation.reporting.RunnerActionEvent;
+import dev.mugloar.backend.automation.reporting.RunnerEvent;
+import dev.mugloar.backend.automation.reporting.RunnerEventKind;
+import dev.mugloar.backend.automation.reporting.RunnerSummary;
+import dev.mugloar.backend.automation.reporting.RunStopReason;
 import dev.mugloar.backend.automation.rules.SolveRandomMission;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -45,10 +50,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.random.RandomGenerator;
 
-import static dev.mugloar.backend.automation.AutoPlayActionOutcome.REJECTED;
-import static dev.mugloar.backend.automation.AutoPlayActionOutcome.UNKNOWN;
-import static dev.mugloar.backend.automation.RunStopReason.*;
-import static dev.mugloar.backend.automation.RunnerEventKind.*;
+import static dev.mugloar.backend.automation.reporting.AutoPlayActionOutcome.REJECTED;
+import static dev.mugloar.backend.automation.reporting.AutoPlayActionOutcome.UNKNOWN;
+import static dev.mugloar.backend.automation.reporting.RunStopReason.*;
+import static dev.mugloar.backend.automation.reporting.RunnerEventKind.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 

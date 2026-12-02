@@ -3,6 +3,8 @@ package dev.mugloar.backend.automation;
 import dev.mugloar.backend.automation.decision.AutoPlayAction;
 import dev.mugloar.backend.automation.decision.DecisionContext;
 import dev.mugloar.backend.automation.decision.DecisionContext.ConfirmedPurchase;
+import dev.mugloar.backend.automation.reporting.AutoPlayActionOutcome;
+import dev.mugloar.backend.automation.reporting.RunnerEventKind;
 import dev.mugloar.backend.game.GameOperationException;
 import dev.mugloar.backend.game.board.BoardService;
 import dev.mugloar.backend.game.purchase.PurchaseService;
