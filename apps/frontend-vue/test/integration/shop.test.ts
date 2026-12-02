@@ -1,114 +1,40 @@
-import { flushPromises, type VueWrapper } from '@vue/test-utils';
+import { flushPromises } from '@vue/test-utils';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     boardSnapshot,
     nextBoardSnapshot,
     otherSession,
-    savedSession,
     sessionClosed,
-    solvedAd,
-    staleSelection,
     startedSession,
     upstreamError,
-} from '../../test/fixtures/gameResponses';
+} from '../fixtures/gameResponses';
 import {
     boughtPotion,
-    firstObservation,
     nextOffers,
     offer,
     offers,
     purchase,
-    purchaseHistory,
-    secondObservation,
-    thirdObservation,
-} from '../../test/fixtures/shopResponses';
-import { server } from '../../test/server';
-import { emptyHistoryHandler } from '../../test/support/gameHandlers';
-import { openApp } from '../../test/support/openApp';
+} from '../fixtures/shopResponses';
+import { server } from '../server';
+import {
+    attemptsResponse,
+    buyUrl,
+    control,
+    gamePath,
+    mockGameAndShop,
+    purchaseHistoryUrl,
+    shopPath,
+    statValues,
+    url,
+} from '../support/gameShopScenario';
+import { openApp } from '../support/openApp';
 
-const gamePath = '/games/' + startedSession.sessionId;
-const shopPath = gamePath + '/shop';
-const url = 'http://localhost:5173/api/v1' + gamePath;
-const buyUrl = url + '/shop/buy/' + encodeURIComponent(offer.id);
-const reputationUrl = url + '/reputation/history';
-const investigateUrl = url + '/investigate/reputation';
-const purchaseHistoryUrl = url + '/shop/history';
 const zeroLives = { ...startedSession, lives: 0, gold: 3 };
 
-function attemptsResponse(attempts = purchaseHistory) {
-    return HttpResponse.json({ sessionId: startedSession.sessionId, attempts });
-}
+beforeEach(mockGameAndShop);
 
-function control(wrapper: VueWrapper, label: string) {
-    const found = wrapper.findAll('button, a').find((element) => {
-        return (element.attributes('aria-label') ?? element.text()) === label;
-    });
-    expect(found, label).toBeDefined();
-    return found!;
-}
-
-function statValues(wrapper: VueWrapper) {
-    const fields = wrapper.get('[aria-label="Saved game stats"]').findAll('dd');
-    return fields.map((value) => value.text().split(/\s/)[0]);
-}
-
-function reputationValues(wrapper: VueWrapper) {
-    return wrapper.get('[aria-label="Latest reputation"]').findAll('dd').map((value) => value.text());
-}
-
-beforeEach(() => {
-    server.use(
-        emptyHistoryHandler,
-        http.get(url, () => HttpResponse.json(startedSession)),
-        http.get(url + '/messages', () => HttpResponse.json(boardSnapshot)),
-        http.get(url + '/shop', () => HttpResponse.json(offers)),
-    );
-});
-
-describe('shared game and shop', () => {
-    it.each([
-                { path: gamePath, session: startedSession },
-                { path: shopPath, session: savedSession },
-            ])(
-        'opens $path directly and restores it in a fresh app with saved reads only',
-        async ({ path, session }) => {
-            server.use(
-                http.get(url, () => HttpResponse.json(session)),
-                http.get(purchaseHistoryUrl, () => attemptsResponse()),
-                http.get(reputationUrl, () => HttpResponse.json([ firstObservation ])),
-            );
-            const requests = vi.spyOn(globalThis, 'fetch');
-            const expectedUrls = [ url, purchaseHistoryUrl, reputationUrl ];
-            if (path === gamePath) {
-                expectedUrls.push(url + '/history');
-            }
-
-            // Each mount starts with saved state and no volatile snapshot.
-            for (let mount = 0; mount < 2; mount++) {
-                const { wrapper } = await openApp(path);
-                await vi.waitFor(() => expect(wrapper.text()).toContain('1 unknown'));
-                const expectedReputation = [
-                    String(firstObservation.people),
-                    String(firstObservation.state),
-                    String(firstObservation.underworld),
-                ];
-                await vi.waitFor(() => expect(reputationValues(wrapper)).toEqual(expectedReputation));
-                expect(statValues(wrapper)).toContain(String(session.score));
-                expect(wrapper.find('[aria-label="Latest reputation"] .delta').exists()).toBe(false);
-                expect(wrapper.findAll('button').map((button) => button.text())).not.toContain('Buy');
-                expect(wrapper.text()).toContain(path === gamePath ? 'Board not loaded.' : 'Start a new game');
-                wrapper.unmount();
-            }
-
-            const actual = requests.mock.calls.map(([ target, init ]) => [ String(target), init?.method ?? 'GET' ]);
-            expect(actual.sort()).toEqual(expectedUrls.flatMap((target) => [
-                [ target, 'GET' ],
-                [ target, 'GET' ],
-            ]).sort());
-        },
-    );
-
+describe('shop and purchases', () => {
     const lowercaseSessionId = '25f273a7-744e-4527-82ac-cb7f3ef03eb0';
     const uppercaseShopPath = '/games/' + lowercaseSessionId.toUpperCase() + '/shop';
     const uppercaseHistoryUrl = 'http://localhost:5173/api/v1' + uppercaseShopPath + '/history';
@@ -313,170 +239,6 @@ describe('shared game and shop', () => {
         );
     });
 
-    it('uses dispatch order and preserves an investigation completed before history arrives', async () => {
-        const historyGate = Promise.withResolvers<void>();
-        const oldHistory = Promise.withResolvers<void>();
-        const requests: (ReadableStream | null)[] = [];
-        server.use(
-            http.get(url, () => HttpResponse.json(savedSession)),
-            http.get(reputationUrl, async () => {
-                await historyGate.promise;
-                oldHistory.resolve();
-                return HttpResponse.json([ firstObservation, secondObservation ]);
-            }),
-            http.post(investigateUrl, ({ request }) => {
-                requests.push(request.body);
-                return HttpResponse.json(thirdObservation);
-            }),
-        );
-        const { wrapper } = await openApp(shopPath);
-        const investigate = await vi.waitFor(() => control(wrapper, 'Investigate reputation'));
-        expect(requests).toEqual([]);
-        const stats = statValues(wrapper);
-
-        // Interrupted saved games can explicitly investigate, with no body and one POST.
-        await Promise.all([ investigate.trigger('click'), investigate.trigger('click') ]);
-        await vi.waitFor(() => expect(reputationValues(wrapper)).toEqual([ '-0.1', '0', '0.15' ]));
-        expect(requests).toEqual([ null ]);
-
-        // The late GET supplies the immediately preceding observation without replacing the POST.
-        historyGate.resolve();
-        await oldHistory.promise;
-        await vi.waitFor(() => expect(reputationValues(wrapper)).toEqual([ '-0.1 −0.4', '0', '0.15 +0.35' ]));
-        expect(statValues(wrapper)).toEqual(stats);
-    });
-
-    it.each([
-                {
-                    outcome: 'success',
-                    response: () => HttpResponse.json(thirdObservation),
-                    feedback: 'Reputation updated.',
-                    expectedValues: [ '-0.1 −0.4', '0', '0.15 +0.35' ],
-                },
-                {
-                    outcome: 'HTTP 502',
-                    response: () => HttpResponse.json(upstreamError, { status: 502 }),
-                    feedback: upstreamError.message,
-                    expectedValues: [ '0.3 +0.2', '0 −0.4', '-0.2' ],
-                },
-            ])('preserves both snapshots and saved stats after investigation $outcome', async (scenario) => {
-        let boardCaptures = 0;
-        let shopCaptures = 0;
-        const buyBodies: unknown[] = [];
-        const investigateHandler = http.post(investigateUrl, scenario.response);
-        const originalSnapshotBuyHandler = http.post(buyUrl, async ({ request }) => {
-            buyBodies.push(await request.json());
-            return HttpResponse.json(boughtPotion);
-        });
-        const activeSession = { ...savedSession, status: startedSession.status, closeReason: null };
-        server.use(
-            http.get(url, () => HttpResponse.json(activeSession)),
-            http.get(reputationUrl, () => HttpResponse.json([ firstObservation, secondObservation ])),
-            http.get(
-                url + '/messages',
-                () => HttpResponse.json(++boardCaptures === 1 ? boardSnapshot : nextBoardSnapshot),
-            ),
-            http.get(url + '/shop', () => HttpResponse.json(++shopCaptures === 1 ? offers : nextOffers)),
-            investigateHandler,
-            originalSnapshotBuyHandler,
-        );
-
-        // Explicitly load both snapshots and capture the saved header before investigation.
-        const { wrapper, router } = await openApp(gamePath);
-        const loadBoard = await vi.waitFor(() => control(wrapper, 'Load board'));
-        await loadBoard.trigger('click');
-        await vi.waitFor(() => expect(wrapper.text()).toContain(boardSnapshot.messages[0].message));
-        await router.push(shopPath);
-        await control(wrapper, 'Load shop').trigger('click');
-        await vi.waitFor(() => control(wrapper, 'Buy ' + offer.name));
-        await vi.waitFor(() => expect(reputationValues(wrapper)).toEqual([ '0.3 +0.2', '0 −0.4', '-0.2' ]));
-        const savedStats = wrapper.get('[aria-label="Saved game stats"]').text();
-
-        // The control describes its cost, and the response changes only reputation feedback and values.
-        const investigate = control(wrapper, 'Investigate reputation');
-        const costHint = wrapper.get('#' + investigate.attributes('aria-describedby'));
-        expect(costHint.text()).toBe('Costs 1 turn.');
-        await investigate.trigger('click');
-        await vi.waitFor(() => expect(wrapper.text()).toContain(scenario.feedback));
-        expect(reputationValues(wrapper)).toEqual(scenario.expectedValues);
-        expect(wrapper.get('[aria-label="Saved game stats"]').text()).toBe(savedStats);
-        expect(wrapper.text()).toContain(offer.description);
-
-        // The board and original offer still work without another capture.
-        await router.push(gamePath);
-        expect(wrapper.text()).toContain(boardSnapshot.messages[0].message);
-        expect(control(wrapper, 'Solve').attributes()).not.toHaveProperty('disabled');
-        await router.push(shopPath);
-        await control(wrapper, 'Buy ' + offer.name).trigger('click');
-        await vi.waitFor(() => expect(wrapper.text()).toContain('Purchase succeeded.'));
-        expect(buyBodies).toEqual([ { shopSnapshotId: offers.shopSnapshotId } ]);
-        expect([ boardCaptures, shopCaptures ]).toEqual([ 1, 1 ]);
-    });
-
-    it('preserves snapshots across contention and investigation, then retires just the stale offer', async () => {
-        const actionInProgress = { code: 'ACTION_IN_PROGRESS', message: 'Another action is pending.' };
-        const bodies: unknown[] = [];
-        let historyReads = 0;
-        let captures = 0;
-        server.use(
-            http.get(purchaseHistoryUrl, () => {
-                historyReads++;
-                return attemptsResponse([]);
-            }),
-            http.get(url + '/shop', () => HttpResponse.json(++captures === 1 ? offers : nextOffers)),
-            http.get(reputationUrl, () => HttpResponse.json([ firstObservation, secondObservation ])),
-            http.post(investigateUrl, () => HttpResponse.json(actionInProgress, { status: 409 })),
-            http.post(url + '/solve/' + encodeURIComponent(boardSnapshot.messages[0].adId), () => {
-                return HttpResponse.json(solvedAd);
-            }),
-            http.post(buyUrl, async ({ request }) => {
-                bodies.push(await request.json());
-                return HttpResponse.json(bodies.length === 2 ? staleSelection : actionInProgress, { status: 409 });
-            }),
-        );
-        const { wrapper, router } = await openApp(gamePath);
-        await vi.waitFor(() => control(wrapper, 'Load board')).then((load) => load.trigger('click'));
-        await vi.waitFor(() => control(wrapper, 'Solve'));
-        await router.push(shopPath);
-        await control(wrapper, 'Load shop').trigger('click');
-
-        // Investigation and a pre-dispatch Buy failure leave the stats and selections usable.
-        const buy = await vi.waitFor(() => control(wrapper, 'Buy ' + offer.name));
-        const stats = statValues(wrapper);
-        await vi.waitFor(() => expect(reputationValues(wrapper)).toEqual([ '0.3 +0.2', '0 −0.4', '-0.2' ]));
-        await control(wrapper, 'Investigate reputation').trigger('click');
-        await vi.waitFor(() => expect(wrapper.text()).toContain(actionInProgress.code));
-        expect(buy.attributes()).not.toHaveProperty('disabled');
-        expect(statValues(wrapper)).toEqual(stats);
-        expect(reputationValues(wrapper)).toEqual([ '0.3 +0.2', '0 −0.4', '-0.2' ]);
-        await buy.trigger('click');
-        await vi.waitFor(() => expect(bodies).toHaveLength(1));
-        await vi.waitFor(() => expect(buy.attributes()).not.toHaveProperty('disabled'));
-        await router.push(gamePath);
-        expect(control(wrapper, 'Solve').attributes()).not.toHaveProperty('disabled');
-
-        // A stale offer retires only the shop snapshot. A later Solve leaves the fresh offer usable.
-        await router.push(shopPath);
-        await control(wrapper, 'Buy ' + offer.name).trigger('click');
-        await vi.waitFor(() => expect(wrapper.text()).toContain('Load the shop again before buying.'));
-        expect(wrapper.text()).toContain('Offers not loaded.');
-        expect([ historyReads, captures ]).toEqual([ 1, 1 ]);
-        await control(wrapper, 'Load shop').trigger('click');
-        await vi.waitFor(() => control(wrapper, 'Buy ' + offer.name));
-        await router.push(gamePath);
-        await control(wrapper, 'Solve').trigger('click');
-        await vi.waitFor(() => expect(wrapper.text()).toContain(solvedAd.message));
-        expect(wrapper.text()).toContain('Board not loaded.');
-        await router.push(shopPath);
-        await control(wrapper, 'Buy ' + offer.name).trigger('click');
-        await vi.waitFor(() => expect(bodies).toEqual([
-                                                          { shopSnapshotId: offers.shopSnapshotId },
-                                                          { shopSnapshotId: offers.shopSnapshotId },
-                                                          { shopSnapshotId: nextOffers.shopSnapshotId },
-                                                      ]));
-        expect(historyReads).toBe(1);
-    });
-
     it.each([
                 {
                     result: 'restored eligibility',
@@ -558,37 +320,6 @@ describe('shared game and shop', () => {
         expect(control(wrapper, 'Load shop').attributes()).toHaveProperty('disabled');
         newShop.resolve();
         await vi.waitFor(() => control(wrapper, 'Buy ' + offer.name));
-    });
-
-    it('retries failed saved reads and keeps the last purchase history after a refresh failure', async () => {
-        let historyReads = 0;
-        let reputationReads = 0;
-        server.use(
-            http.get(purchaseHistoryUrl, () => {
-                historyReads++;
-                return historyReads === 2 ? HttpResponse.json(upstreamError, { status: 502 }) : attemptsResponse();
-            }),
-            http.get(reputationUrl, () => {
-                reputationReads++;
-                return reputationReads === 1
-                       ? HttpResponse.json(upstreamError, { status: 502 })
-                       : HttpResponse.json([ firstObservation ]);
-            }),
-            http.post(buyUrl, () => HttpResponse.json(boughtPotion)),
-        );
-        const { wrapper } = await openApp(shopPath);
-        const retryReputation = await vi.waitFor(() => control(wrapper, 'Retry reputation history'));
-        await retryReputation.trigger('click');
-        await vi.waitFor(() => expect(reputationValues(wrapper)).toEqual([ '0.1', '0.4', '-0.2' ]));
-
-        await control(wrapper, 'Load shop').trigger('click');
-        await vi.waitFor(() => control(wrapper, 'Buy ' + offer.name)).then((buy) => buy.trigger('click'));
-        const retryPurchases = await vi.waitFor(() => control(wrapper, 'Retry purchase history'));
-        expect(wrapper.text()).toContain('Observed gold spent: 12');
-        await retryPurchases.trigger('click');
-        await vi.waitFor(() => expect(wrapper.text()).not.toContain('Retry purchase history'));
-        expect(wrapper.text()).toContain('1 unknown');
-        expect([ historyReads, reputationReads ]).toEqual([ 3, 2 ]);
     });
 
     it.each([

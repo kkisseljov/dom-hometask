@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     base64SourceAd,
     boardSnapshot,
+    estimatedBoardAd,
     lostLastLife,
     mixedSourceBoard,
     nextBoardSnapshot,
@@ -23,10 +24,10 @@ import {
     unsupportedSourceBoard,
     upstreamError,
     upstreamNotFound,
-} from '../../test/fixtures/gameResponses';
-import { server } from '../../test/server';
-import { emptyHistoryHandler } from '../../test/support/gameHandlers';
-import { openApp } from '../../test/support/openApp';
+} from '../fixtures/gameResponses';
+import { server } from '../server';
+import { emptyHistoryHandler } from '../support/gameHandlers';
+import { openApp } from '../support/openApp';
 
 const gamesUrl = 'http://localhost:5173/api/v1/games';
 const savedPath = '/games/' + savedSession.sessionId;
@@ -86,9 +87,15 @@ describe('manual notice board and solves', () => {
             expect(omittedCard.get('h3').text()).toBe(omittedSourceAd.message);
             for (const [ card, ad ] of [ [ base64Card, base64SourceAd ], [ rot13Card, rot13SourceAd ] ] as const) {
                 const displayedDetails = card.findAll('dd').map((detail) => detail.text());
-                const expectedDetails = [ String(ad.reward), ad.expiresIn + ' turns', ad.probability ];
+                const expectedDetails = [
+                    String(ad.reward),
+                    ad.expiresIn + ' turns',
+                    ad.probability,
+                    Math.round(ad.estimatedProbability * 100) + '%',
+                ];
                 expect(displayedDetails).toEqual(expectedDetails);
             }
+            expect(nullCard.findAll('dd').at(-1)?.text()).toBe('—');
 
             // Solve posts the returned ID as one path segment and clears the board.
             await base64Card.get('button').trigger('click');
@@ -122,6 +129,8 @@ describe('manual notice board and solves', () => {
         const [ unsupportedRow, supportedRow ] = rows;
         expect(unsupportedRow.get('.message').text()).toBe(unsupportedSourceAd.message);
         expect(supportedRow.get('.message').text()).toBe(rot13SourceAd.message + ' ROT13 source');
+        expect(unsupportedRow.findAll('td')[4].text()).toBe('—');
+        expect(supportedRow.findAll('td')[4].text()).toBe(Math.round(rot13SourceAd.estimatedProbability * 100) + '%');
 
         // Solve uses the original selection and displays the regular feedback.
         await unsupportedRow.get('button').trigger('click');
@@ -166,13 +175,19 @@ describe('manual notice board and solves', () => {
 
         // Load the board and check the fields rendered in its rows.
         await loadAds(wrapper);
-        const ad = boardSnapshot.messages[0];
+        const ad = estimatedBoardAd;
         const rows = wrapper.findAll('tbody tr');
-        const displayedFields = rows[0].findAll('td').slice(1, 4).map((field) => field.text());
-        const expectedFields = [ String(ad.reward), ad.expiresIn + ' turns', ad.probability ];
+        const displayedFields = rows[0].findAll('td').slice(1, 5).map((field) => field.text());
+        const expectedFields = [
+            String(ad.reward),
+            ad.expiresIn + ' turns',
+            ad.probability,
+            Math.round(ad.estimatedProbability * 100) + '%',
+        ];
         expect(rows[0].get('.message').text()).toBe(ad.message);
         expect(displayedFields).toEqual(expectedFields);
         expect(rows[1].get('.difficulty').text()).toBe('—');
+        expect(rows[1].findAll('td')[4].text()).toBe('—');
 
         // Repeated actions while the solve is pending produce one POST and no board GET.
         const solve = rows[0].get('button');

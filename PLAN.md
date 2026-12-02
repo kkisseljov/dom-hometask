@@ -48,9 +48,15 @@ See the [requirements and API contracts](DOMAIN.md) for accepted behavior and th
 - A History fixture with two measured sessions and different latest exchange orders would strengthen coverage of per-session reputation selection.
 - Review the npm dependency advisories reported during installation.
 
+## Manual board estimate
+
+| Task | Status | Verification |
+| --- | --- | --- |
+| Spring response enrichment | Done | The [Messages contract](DOMAIN.md#fetch-the-board) matches saved estimates by exact label. PostgreSQL HTTP tests cover explicit null, zero, a positive estimate, and decoded labels. All 118 Spring tests passed. |
+| Vue estimate display | Done | `Est. chance` displays whole percentages in table rows and mobile cards. Mounted tests cover positive, zero, null and omitted estimates alongside Solve. Build, type check and all 84 tests passed. |
+
 ## Follow-up ideas
 
-- Show the saved difficulty estimate on the manual board. Enrich `BoardResponse` at the HTTP boundary with a nullable estimate matched by exact label, then add the Vue display.
 - Retain the current shop snapshot in Vue after Buy and refresh it explicitly or after `STALE_SELECTION`.
 - Support navigation-independent autoplay streaming and reconnect behavior.
 - Add an idempotent NDJSON importer and verify recovery on an empty database.

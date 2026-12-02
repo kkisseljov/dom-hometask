@@ -8,10 +8,10 @@ import {
     sessionNotFound,
     startedSession,
     upstreamError,
-} from '../../test/fixtures/gameResponses';
-import { server } from '../../test/server';
-import { emptyHistoryHandler } from '../../test/support/gameHandlers';
-import { openApp } from '../../test/support/openApp';
+} from '../fixtures/gameResponses';
+import { server } from '../server';
+import { emptyHistoryHandler } from '../support/gameHandlers';
+import { openApp } from '../support/openApp';
 
 const gamesUrl = 'http://localhost:5173/api/v1/games';
 const savedPath = '/games/' + savedSession.sessionId;

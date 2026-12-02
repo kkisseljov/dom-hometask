@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { BoardMessage } from '../gameApi';
+import { formatWholePercent } from '../../../core/format/formatWholePercent';
+import type { BoardMessage } from '../gameTypes';
 import BoardSourceLabel from './BoardSourceLabel.vue';
 
 defineProps<{ message: BoardMessage; canSolve: boolean; busy: boolean }>();
@@ -24,6 +25,10 @@ const emit = defineEmits<{ solve: [ adId: string ] }>();
             <div v-if="message.probability !== null">
                 <dt>Difficulty</dt>
                 <dd>{{ message.probability }}</dd>
+            </div>
+            <div>
+                <dt>Est. chance</dt>
+                <dd>{{ formatWholePercent(message.estimatedProbability) }}</dd>
             </div>
         </dl>
 

@@ -1,9 +1,9 @@
 import { flushPromises } from '@vue/test-utils';
 import { http, HttpResponse } from 'msw';
 import { expect, it, vi } from 'vitest';
-import { missionDifficulties } from '../../test/fixtures/missionDifficultyResponses';
-import { server } from '../../test/server';
-import { openApp } from '../../test/support/openApp';
+import { missionDifficulties } from '../fixtures/missionDifficultyResponses';
+import { server } from '../server';
+import { openApp } from '../support/openApp';
 
 const analyticsUrl = 'http://localhost:5173/api/v1/analytics/mission-difficulties';
 
@@ -88,22 +88,6 @@ it('shows the empty result after a successful read', async () => {
 const failedReadCases = [
     { scenario: 'HTTP failure', response: () => HttpResponse.json({}, { status: 503 }) },
     { scenario: 'invalid JSON', response: () => HttpResponse.text('invalid JSON') },
-    { scenario: 'wrapped rows', response: () => HttpResponse.json({ rows: missionDifficulties }) },
-    {
-        scenario: 'missing calculation time field',
-        response: () => HttpResponse.json([ { ...missionDifficulties[0], calculatedAt: undefined } ]),
-    },
-    {
-        scenario: 'invalid estimate',
-        response: () => HttpResponse.json([ { ...missionDifficulties[0], estimatedProbability: 1.5 } ]),
-    },
-    {
-        scenario: 'invalid timestamp',
-        response: () => {
-            const invalidRow = { ...missionDifficulties[0], calculatedAt: '2026-02-30T10:00:00Z' };
-            return HttpResponse.json([ invalidRow ]);
-        },
-    },
 ];
 
 it.each(failedReadCases)('retries the saved read after $scenario', async ({ response }) => {

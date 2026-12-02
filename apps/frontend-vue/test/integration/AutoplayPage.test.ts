@@ -1,8 +1,8 @@
 import { flushPromises } from '@vue/test-utils';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { server } from '../../../../test/server';
-import { openApp } from '../../../../test/support/openApp';
+import { server } from '../server';
+import { openApp } from '../support/openApp';
 
 const profilesUrl = 'http://localhost:5173/api/v1/autoplay/profiles';
 const runsUrl = 'http://localhost:5173/api/v1/autoplay/runs';

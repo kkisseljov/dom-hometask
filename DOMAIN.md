@@ -75,6 +75,8 @@ After applying defaults and validating both parameters, return the same `400 INV
 
 The wrapper adds the snapshot ID to the upstream list. `reward` is numeric. `probability` is the upstream label or `null` when missing. An empty board returns `messages: []` with a snapshot ID. The most recent successful board fetch is the current snapshot. Serve this response with `Cache-Control: no-store`.
 
+Each message includes `estimatedProbability`, a JSON number from 0 to 1 from the saved mission difficulty catalog. Match by the exact published difficulty label, including decoded labels. Return explicit `null` if the label or its estimate is missing and a numeric zero for a measured zero. Read the catalog once per board response without recalculating it or saving the estimate on the board ad.
+
 Each message includes an explicit `encrypted` source marker. Missing and JSON-null markers are returned as `null`. Preserve the original JSON value for other markers, including unsupported values. For a successfully normalized ad, return the decoded `adId`, `message`, and `probability`. For ads left as received, return their original fields and keep the existing manual Solve behavior. The marker identifies the source format independently of whether normalization succeeded. Manual Solve uses the ID returned by the current board.
 
 The explicit backfill normalizes `board_ad` in place and records successful normalization in `encoding_normalized`. Preserve local IDs, attempt references, and the original NDJSON. Reserve original IDs within each snapshot and leave a row as received if its decoded ID conflicts with another original ID or multiple candidates have the same decoded ID. Solve History reads the normalized ID and message from the linked ad. Run backfill with gameplay and imports stopped, and reload any board opened before backfill.
@@ -91,6 +93,7 @@ An explicit board GET may call upstream for an `ACTIVE` session at zero lives. `
       "reward": 9,
       "expiresIn": 7,
       "probability": "Walk in the park",
+      "estimatedProbability": 0.83,
       "encrypted": null
     }
   ]

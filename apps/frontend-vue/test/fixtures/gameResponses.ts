@@ -1,4 +1,4 @@
-import type { BoardSnapshot, GameSession, SolveAttempt, SolveResult } from '../../src/features/game/gameApi';
+import type { BoardSnapshot, GameSession, SolveAttempt, SolveResult } from '../../src/features/game/gameTypes';
 
 export const startedSession = {
     sessionId: '00000000-0000-4000-8000-000000000001',
@@ -46,22 +46,26 @@ export const upstreamError = {
     message: 'The game API request failed or returned an unusable response.',
 };
 
+export const estimatedBoardAd = {
+    adId: 'ad/with ?#%',
+    message: 'Help a neighbor settle a dispute over a pot',
+    reward: 9,
+    expiresIn: 7,
+    probability: 'Walk in the park',
+    estimatedProbability: 0.775,
+};
+
 export const boardSnapshot = {
     snapshotId: '00000000-0000-4000-8000-000000000011',
     messages: [
-        {
-            adId: 'ad/with ?#%',
-            message: 'Help a neighbor settle a dispute over a pot',
-            reward: 9,
-            expiresIn: 7,
-            probability: 'Walk in the park',
-        },
+        estimatedBoardAd,
         {
             adId: 'ad-2',
             message: 'Find a lost dragon',
             reward: 13,
             expiresIn: 5,
             probability: null,
+            estimatedProbability: null,
         },
     ],
 } satisfies BoardSnapshot;
@@ -71,13 +75,14 @@ export const nextBoardSnapshot = {
     snapshotId: '00000000-0000-4000-8000-000000000012',
 };
 
-export const base64SourceAd = { ...boardSnapshot.messages[0], encrypted: 1 } as const;
+export const base64SourceAd = { ...estimatedBoardAd, encrypted: 1 } as const;
 export const rot13SourceAd = {
     adId: 'rot13-ad',
     message: 'Escort the glassmaker and a wagon of fragile supplies through the mountain pass',
     reward: 18,
     expiresIn: 6,
     probability: 'Quite likely',
+    estimatedProbability: 0,
     encrypted: 2,
 } as const;
 export const nullSourceAd = { ...boardSnapshot.messages[1], encrypted: null };
@@ -87,11 +92,13 @@ export const omittedSourceAd = {
     reward: 4,
     expiresIn: 3,
     probability: 'A piece of cake',
+    estimatedProbability: null,
 };
 export const unsupportedSourceAd = {
     ...base64SourceAd,
     adId: 'raw/marker+%2F',
     encrypted: '1',
+    estimatedProbability: undefined,
 };
 
 export const mixedSourceBoard = {

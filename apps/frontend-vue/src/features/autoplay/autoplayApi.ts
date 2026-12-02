@@ -11,11 +11,7 @@ export async function readAutoplayProfiles(signal: AbortSignal): Promise<string[
         throw new Error('Spring returned HTTP ' + response.status + '.');
     }
 
-    const profiles: unknown = await response.json();
-    if (!Array.isArray(profiles) || !profiles.every((key) => typeof key === 'string' && key.length > 0)) {
-        throw new Error('Spring returned invalid automated play profiles.');
-    }
-    return profiles;
+    return await response.json() as string[];
 }
 
 export async function startAutoplay(
@@ -24,6 +20,7 @@ export async function startAutoplay(
     onMessage: (line: string) => void,
 ): Promise<AutoplaySummary> {
     const url = new URL('/api/v1/autoplay/runs', window.location.origin);
+
     const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -32,25 +29,31 @@ export async function startAutoplay(
     }).catch(() => {
         throw new Error('Could not connect to Spring to start automated play. Try again.');
     });
+
     if (response.status !== 200) {
         throw new Error(await launchError(response));
     }
+
     if (!response.body) {
         throw new Error(incompleteRun);
     }
+
     return readRunStream(response.body, onMessage);
 }
 
 async function launchError(response: Response): Promise<string> {
     if (response.status === 400) {
         const error = await response.json().catch(() => null);
+
         if (error?.code === 'UNKNOWN_PROFILE') {
             return 'Spring no longer recognizes this profile. Reopen Automated play to refresh the profiles.';
         }
+
         if (error?.code === 'INVALID_REQUEST') {
             return 'Spring rejected the run request. Select a profile and try again.';
         }
     }
+
     return 'Could not start automated play. Spring returned HTTP ' + response.status + '.';
 }
 
@@ -71,19 +74,23 @@ async function readRunStream(
                 break;
             }
 
+            // Emit every complete line in this chunk and keep the trailing fragment for the next chunk.
             pending += decoder.decode(value, { stream: true });
             let lineEnd = pending.indexOf('\n');
             while (lineEnd !== -1) {
                 const line = pending.slice(0, lineEnd);
                 pending = pending.slice(lineEnd + 1);
+
                 if (summaryLine !== undefined) {
                     throw new Error(incompleteRun);
                 }
+
                 if (line.startsWith(summaryPrefix)) {
                     summaryLine = line.slice(summaryPrefix.length);
                 } else {
                     onMessage(line);
                 }
+
                 lineEnd = pending.indexOf('\n');
             }
         }
@@ -92,10 +99,13 @@ async function readRunStream(
         if (pending.length !== 0 || summaryLine === undefined) {
             throw new Error(incompleteRun);
         }
+
         const summary: unknown = JSON.parse(summaryLine);
+
         if (!isAutoplaySummary(summary)) {
             throw new Error(incompleteRun);
         }
+
         return summary;
     } catch {
         void reader.cancel().catch(() => {});
@@ -109,6 +119,7 @@ function isAutoplayStats(value: unknown): value is AutoplayStats {
     if (typeof value !== 'object' || value === null) {
         return false;
     }
+
     const stats = value as Record<string, unknown>;
     const fields = [
         stats.lives,
@@ -118,6 +129,7 @@ function isAutoplayStats(value: unknown): value is AutoplayStats {
         stats.highScore,
         stats.turn,
     ];
+
     return fields.every(isNullableInteger);
 }
 
@@ -125,6 +137,7 @@ function isAutoplaySummary(value: unknown): value is AutoplaySummary {
     if (typeof value !== 'object' || value === null) {
         return false;
     }
+
     const summary = value as Record<string, unknown>;
     const hasSessionId = summary.sessionId === null || typeof summary.sessionId === 'string';
     const hasProfile = typeof summary.profile === 'string' && summary.profile.length > 0;

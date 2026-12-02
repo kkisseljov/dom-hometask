@@ -1,5 +1,5 @@
-import type { ReputationObservation } from '../../src/features/game/reputation/reputationApi';
-import type { PurchaseAttempt, ShopSnapshot } from '../../src/features/game/shop/shopApi';
+import type { ReputationObservation } from '../../src/features/game/reputation/reputationTypes';
+import type { PurchaseAttempt, ShopSnapshot } from '../../src/features/game/shop/shopTypes';
 import { startedSession } from './gameResponses';
 
 export const offers = {

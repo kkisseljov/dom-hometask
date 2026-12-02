@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { SolveAttempt } from '../gameApi';
+import type { SolveAttempt } from '../gameTypes';
 
 defineProps<{ attempts: SolveAttempt[] | null; loading: boolean; error: string }>();
 defineEmits<{ retry: [] }>();

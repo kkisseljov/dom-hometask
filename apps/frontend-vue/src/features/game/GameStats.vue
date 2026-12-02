@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import DomStatDelta from '../../core/ui/DomStatDelta.vue';
-import type { GameSession } from './gameApi';
+import type { GameSession } from './gameTypes';
 
 defineProps<{ session: GameSession; previousStats: GameSession | null }>();
 

@@ -29,7 +29,7 @@ Run the full Spring suite from `apps/backend-spring` with JDK 25 and Docker runn
 .\mvnw.cmd clean test
 ```
 
-Expect 117 passing tests. Testcontainers starts fresh `postgres:17.12` containers, chooses the JDBC ports and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
+Expect 118 passing tests. Testcontainers starts fresh `postgres:17.12` containers, chooses the JDBC ports and credentials, and removes the containers after the run. The tests need no Compose project, fixed port, or database environment variables. A full run fails if Docker is unavailable.
 
 For native IntelliJ JUnit, import or reload the Maven project, then create a **JUnit** run configuration in **Run → Edit Configurations**. Set **Test kind** to **Directory** and select `apps/backend-spring/src/test/java`. Use the `backend-spring` module classpath, JDK 25, and VM options `-Duser.timezone=UTC`. Autoplay verification SQL is loaded from the test classpath. Leave database environment variables unset and run the JUnit configuration.
 

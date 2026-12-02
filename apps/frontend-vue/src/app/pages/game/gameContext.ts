@@ -1,5 +1,5 @@
 import { inject, type InjectionKey } from 'vue';
-import type { SolveAttempt } from '../../../features/game/gameApi';
+import type { SolveAttempt } from '../../../features/game/gameTypes';
 import type { useSavedHistory } from '../../../features/game/history/useSavedHistory';
 import type { useGameSession } from '../../../features/game/useGameSession';
 

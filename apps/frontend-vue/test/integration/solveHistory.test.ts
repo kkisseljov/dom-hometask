@@ -15,9 +15,9 @@ import {
     unknownSolveOutcome,
     upstreamError,
     upstreamNotFound,
-} from '../../test/fixtures/gameResponses';
-import { server } from '../../test/server';
-import { openApp } from '../../test/support/openApp';
+} from '../fixtures/gameResponses';
+import { server } from '../server';
+import { openApp } from '../support/openApp';
 
 const gamesUrl = 'http://localhost:5173/api/v1/games';
 const savedPath = '/games/' + savedSession.sessionId;

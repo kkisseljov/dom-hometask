@@ -23,6 +23,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -57,6 +58,8 @@ class BoardCaptureNormalizationPostgresTest {
             {"success":false,"message":"Failed","lives":2,"gold":3,"score":4,"highScore":5,"turn":1}
             """;
     private static final String PRECISE_MARKER = "1.000000000000000000000001";
+    private static final BigDecimal BASE64_ESTIMATE = new BigDecimal("0.3125");
+    private static final BigDecimal ROT13_ESTIMATE = new BigDecimal("0.0625");
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final ObjectReader EXACT_JSON = JSON.reader()
             .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
@@ -201,6 +204,10 @@ class BoardCaptureNormalizationPostgresTest {
     @ParameterizedTest
     @EnumSource(Encoding.class)
     void capturesMixedBoardAndSolvesByDecodedId(Encoding encoding) throws Exception {
+        var updateEstimate = "update mission_difficulty set estimated_probability = ? where label = ?";
+        database.update(updateEstimate, BASE64_ESTIMATE, BASE64_DECODED.difficultyLabel());
+        database.update(updateEstimate, ROT13_ESTIMATE, ROT13_DECODED.difficultyLabel());
+
         String rawBoard = upstreamBoard(MIXED);
         prepare(START, rawBoard, SOLVE);
 
@@ -277,18 +284,19 @@ class BoardCaptureNormalizationPostgresTest {
 
     private void assertPublishedBoard(JsonNode board, UUID snapshot) throws IOException {
         var messages = JSON.createArrayNode();
-        messages.add(publishedAdJson(BASE64, BASE64_DECODED));
-        messages.add(publishedAdJson(ROT13, ROT13_DECODED));
+        messages.add(publishedAdJson(BASE64, BASE64_DECODED, BASE64_ESTIMATE));
+        messages.add(publishedAdJson(ROT13, ROT13_DECODED, ROT13_ESTIMATE));
         for (var raw : MIXED.subList(2, MIXED.size())) {
-            messages.add(publishedAdJson(raw, raw.fields()));
+            messages.add(publishedAdJson(raw, raw.fields(), null));
         }
         var expected = JSON.createObjectNode().put("snapshotId", snapshot.toString());
         expected.set("messages", messages);
         assertThat(board).isEqualTo(expected);
     }
 
-    private static ObjectNode publishedAdJson(RawAd raw, Fields fields) throws IOException {
+    private static ObjectNode publishedAdJson(RawAd raw, Fields fields, BigDecimal estimate) throws IOException {
         var ad = adJson(fields, raw.reward(), raw.expires());
+        ad.put("estimatedProbability", estimate);
         ad.set("encrypted", EXACT_JSON.readTree(raw.marker()));
         return ad;
     }

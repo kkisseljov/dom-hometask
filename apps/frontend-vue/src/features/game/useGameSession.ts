@@ -4,12 +4,12 @@ import {
     GameApiError,
     readGameSession,
     solveAd,
-    type BoardSnapshot,
-    type GameSession,
-    type SolveResult,
 } from './gameApi';
-import { buyItem, fetchShop, type ShopSnapshot } from './shop/shopApi';
-import { investigateReputation, type ReputationObservation } from './reputation/reputationApi';
+import type { BoardSnapshot, GameSession, SolveResult } from './gameTypes';
+import { buyItem, fetchShop } from './shop/shopApi';
+import type { ShopSnapshot } from './shop/shopTypes';
+import { investigateReputation } from './reputation/reputationApi';
+import type { ReputationObservation } from './reputation/reputationTypes';
 
 const preDispatchBuyCodes = new Set([
                                         'ACTION_IN_PROGRESS',

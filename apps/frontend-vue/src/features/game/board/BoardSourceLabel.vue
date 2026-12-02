@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { BoardSourceMarker } from '../gameApi';
+import type { BoardSourceMarker } from '../gameTypes';
 
 defineProps<{ marker?: BoardSourceMarker | null }>();
 

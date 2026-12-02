@@ -1,4 +1,4 @@
-﻿import type { MissionDifficulty } from '../../src/features/analytics/missionDifficultyApi';
+﻿import type { MissionDifficulty } from '../../src/features/analytics/missionDifficultyTypes';
 
 export const missionDifficulties = [
     {

@@ -1,9 +1,9 @@
-﻿import { flushPromises } from '@vue/test-utils';
+import { flushPromises } from '@vue/test-utils';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
-import { server } from '../../../../test/server';
-import { openApp } from '../../../../test/support/openApp';
-import type { SavedSession, SavedSessionPage } from '../../../features/session-history/sessionHistoryTypes';
+import { server } from '../server';
+import { openApp } from '../support/openApp';
+import type { SavedSession, SavedSessionPage } from '../../src/features/session-history/sessionHistoryTypes';
 
 const gamesUrl = 'http://localhost:5173/api/v1/games';
 const zeroReputation = {

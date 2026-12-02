@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { PurchaseAttempt } from './shopApi';
+import type { PurchaseAttempt } from './shopTypes';
 
 const props = defineProps<{ attempts: PurchaseAttempt[] | null; loading: boolean; error: string }>();
 defineEmits<{ retry: [] }>();

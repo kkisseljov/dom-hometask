@@ -1,6 +1,7 @@
 ﻿<script setup lang="ts">
 import { computed } from 'vue';
-import type { MissionDifficulty } from './missionDifficultyApi';
+import { formatWholePercent } from '../../core/format/formatWholePercent';
+import type { MissionDifficulty } from './missionDifficultyTypes';
 
 const props = defineProps<{ rows: MissionDifficulty[] }>();
 
@@ -11,14 +12,8 @@ const sortedRows = computed(() => {
     });
 });
 
-const percentage = new Intl.NumberFormat('en', {
-    style: 'percent',
-    maximumFractionDigits: 0,
-    signDisplay: 'never',
-});
-
 function formatEstimate(estimate: number | null): string {
-    return estimate === null ? 'No estimate' : percentage.format(estimate);
+    return estimate === null ? 'No estimate' : formatWholePercent(estimate);
 }
 </script>
 

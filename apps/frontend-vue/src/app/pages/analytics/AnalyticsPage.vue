@@ -1,7 +1,8 @@
 ﻿<script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import MissionDifficultyTable from '../../../features/analytics/MissionDifficultyTable.vue';
-import { readMissionDifficulties, type MissionDifficulty } from '../../../features/analytics/missionDifficultyApi';
+import { readMissionDifficulties } from '../../../features/analytics/missionDifficultyApi';
+import type { MissionDifficulty } from '../../../features/analytics/missionDifficultyTypes';
 
 const rows = ref<MissionDifficulty[]>([]);
 const state = ref<'loading' | 'ready' | 'error'>('loading');

@@ -1,8 +1,8 @@
 # Vue game client
 
-Use Node.js 24 and npm. For interactive use, start PostgreSQL and Spring using the [Spring setup](../backend-spring/README.md). Vite serves the Vue routes and proxies same-origin `/api/v1` requests to Spring at `http://127.0.0.1:8080`.
+## Local development
 
-From the repository root, run the following commands in PowerShell.
+Use Node.js 24 and start PostgreSQL and Spring using the [Spring setup](../backend-spring/README.md#run-locally). Run these commands from the repository root in PowerShell.
 
 ```powershell
 cd apps/frontend-vue
@@ -10,39 +10,40 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open http://localhost:5173 and select **Start new game**. The app navigates to `/games/:sessionId` and reads the saved stats from Spring. Open that URL in a fresh tab or reload it to restore the same game.
+Open [http://localhost:5173](http://localhost:5173). Vite proxies same-origin `/api/v1` requests to Spring at `http://127.0.0.1:8080`.
 
-Select **Load board** to fetch the notice board, then select **Solve** on an ad. The result updates the saved stats and clears the selection. Saved attempts appear in **Solve history** and remain available after a reload. Select **Load board** again to continue.
+## What to try
 
-Use **Open shop** to reach `/games/:sessionId/shop`. Select **Load shop** to fetch current offers and **Buy**
-to submit an offer from that snapshot. A dispatched purchase requires fresh offers and a fresh board.
-The shared header restores saved stats, reputation, and purchases on either route. Select
-**Investigate reputation** to capture a new measurement.
+- **Manual play.** Select **Start new game**, **Load board**, then **Solve**. Use **Open shop** and **Load shop** to buy an item. After a dispatched purchase, load fresh offers or a fresh board before the next selection. Select **Investigate reputation** to take a measurement. Reopen the game URL to restore saved stats and history.
+- **Automated play.** Open **Automated play** from Home, select a profile, and choose **Start**. Follow the run output and final summary. **Jump to latest** resumes following new lines. Leaving the page disconnects the stream.
+- **History.** Browse saved sessions with **Previous** and **Next**. **Refresh** rereads the displayed page. On narrow screens, focus the table region and use the arrow keys to scroll.
+- **Analytics.** View saved mission difficulty estimates and outcome counts. Refresh the estimates with the [Spring CLI](../backend-spring/README.md#mission-difficulty-catalog).
 
-Open **Automated play** from Home, select a profile, and choose **Start** to launch a run.
-Decision and result messages appear as Spring sends them. Scroll up in **Run output** to read
-earlier lines, or choose **Jump to latest** to resume following new lines. The final summary
-shows why the run stopped, the saved session ID, and the final stats and first target turn when available.
-Leaving the page disconnects the stream. If another run is still active when you return, wait
-for it to end before trying again.
+## Project structure
 
-Use the shared **Home**, **History**, and **Analytics** links to switch pages. History reads saved
-manual and automated sessions from Spring in pages of 20, in server order. The table shows
-confirmed stats, stored lifecycle, UTC timestamps, and the latest saved reputation in
-People, State, and Underworld order, rounded to one decimal place. `? | ? | ?` means
-no measurement was saved. Use **Previous** and **Next** to browse, **Refresh** to
-reread the displayed page, or **Retry** to repeat a failed read. On narrow screens, focus
-the table region and use the arrow keys to scroll horizontally.
+I adapted a structure that has worked well for me in projects using other stacks.
+The main boundary is between the screens the application puts together and the
+product capabilities those screens use.
 
-Analytics reads saved mission difficulty estimates and outcome counts from Spring
-on entry and when you select **Retry** after a read failure.
-The table sorts by estimated success rate, highest first, with missing estimates last.
-Displayed rates are rounded to the nearest whole percentage point.
-Refresh the saved catalog using the [Spring CLI](../backend-spring/README.md).
+- **`src/app`** owns routes, navigation, and screen-level coordination. A page
+  decides what to load, which actions to offer, and how to handle loading or failure.
+  For example, `HistoryPage` coordinates page reads, Refresh, and Retry.
+- **`src/features`** owns product capabilities such as manual gameplay, automated
+  play, and saved session history. A feature groups its components, types, API calls,
+  and capability-specific state as needed. For example, session history defines
+  how to read saved sessions and how to render them in `SavedSessionTable`.
+- **`src/core`** is the shared, product-independent layer. It holds UI primitives
+  and infrastructure such as `DomLayout`, `DomPager`, and reusable validators.
+  `DomPager` calculates page targets and emits the chosen page. `HistoryPage`
+  decides when to fetch it.
 
-## Automated checks
+The app can use features and core. Features can use core. This gives each screen
+a clear entry point and keeps related product behavior together. See the
+[Vue conventions](AGENTS.md#source-organization-and-naming) for placement and naming rules.
 
-Run these commands from `apps/frontend-vue` after installing dependencies.
+## Verification
+
+Run from `apps/frontend-vue` after installing dependencies.
 
 ```powershell
 npm.cmd run build
@@ -50,6 +51,8 @@ npm.cmd run typecheck
 npm.cmd test
 ```
 
-The tests mount the application with an in-memory router and use MSW fixtures at the Spring HTTP boundary. A fresh application at the saved route simulates reload. Manual browser checks against Spring, live API calls, and NDJSON inspection are a separate developer walkthrough.
+The suites in `test/integration/` mount the Vue application with its router and use MSW to mock Spring HTTP responses. Shared fixtures and helpers live under `test/`.
 
-For deployment, serve the built `dist` directory with an HTML fallback for Vue routes and forward `/api/v1` to Spring.
+## Deployment
+
+Serve `dist` with an HTML fallback for Vue routes and forward `/api/v1` to Spring.

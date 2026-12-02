@@ -1,4 +1,4 @@
-﻿import type { ReputationObservation } from '../game/reputation/reputationApi';
+﻿import type { ReputationObservation } from '../game/reputation/reputationTypes';
 
 export interface SavedSession {
     sessionId: string;

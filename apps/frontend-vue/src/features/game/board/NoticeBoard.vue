@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import type { BoardSnapshot } from '../gameApi';
+import { formatWholePercent } from '../../../core/format/formatWholePercent';
+import type { BoardSnapshot } from '../gameTypes';
 import BoardMessageCard from './BoardMessageCard.vue';
 import BoardSourceLabel from './BoardSourceLabel.vue';
 
@@ -11,9 +12,11 @@ const sortOptions = [
     { field: 'expiresIn', label: 'Expiration' },
     { field: 'reward', label: 'Reward' },
 ] as const;
+
 type SortField = typeof sortOptions[number]['field'];
 const sortField = ref<SortField>('expiresIn');
 const descending = ref(true);
+
 const messages = computed(() => {
     const field = sortField.value;
     const direction = descending.value ? -1 : 1;
@@ -84,6 +87,9 @@ function selectAd(adId: string) {
             <th scope="col">
                 Difficulty
             </th>
+            <th scope="col" class="compact">
+                Est. chance
+            </th>
             <th v-if="canSolve" scope="col" class="compact">
                 Action
             </th>
@@ -105,6 +111,9 @@ function selectAd(adId: string) {
                 <span class="difficulty">
                     {{ message.probability ?? '—' }}
                 </span>
+            </td>
+            <td class="compact">
+                {{ formatWholePercent(message.estimatedProbability) }}
             </td>
             <td v-if="canSolve" class="compact">
                 <button type="button" :disabled="busy" @click="selectAd(message.adId)">

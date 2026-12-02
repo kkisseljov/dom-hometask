@@ -1,5 +1,6 @@
 package dev.mugloar.backend.game;
 
+import dev.mugloar.backend.analytics.difficulty.MissionDifficultyService;
 import dev.mugloar.backend.game.board.BoardResponse;
 import dev.mugloar.backend.game.board.BoardService;
 import dev.mugloar.backend.game.purchase.BuyRequest;
@@ -42,6 +43,7 @@ public class GameController {
     private final ShopService shop;
     private final PurchaseService purchases;
     private final ReputationService reputation;
+    private final MissionDifficultyService missionDifficulties;
 
     @PostMapping("/start")
     ResponseEntity<SessionResponse> start() {
@@ -54,10 +56,11 @@ public class GameController {
     @GetMapping("/{sessionId}/messages")
     ResponseEntity<BoardResponse> messages(@PathVariable String sessionId) {
         var board = boards.captureBoard(parseId(sessionId));
+        var difficulties = missionDifficulties.readMissionDifficulties();
 
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(BoardResponse.from(board));
+                .body(BoardResponse.from(board, difficulties));
     }
 
     /**

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import DomStatDelta from '../../../core/ui/DomStatDelta.vue';
-import type { ReputationObservation } from './reputationApi';
+import type { ReputationObservation } from './reputationTypes';
 
 const props = defineProps<{
     observations: ReputationObservation[];

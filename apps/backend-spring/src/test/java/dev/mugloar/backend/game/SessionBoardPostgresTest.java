@@ -1,6 +1,7 @@
 package dev.mugloar.backend.game;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
 import java.util.UUID;
@@ -30,7 +31,7 @@ class SessionBoardPostgresTest extends GameHttpTestSupport {
         assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
         assertJson(response, 200, """
                 {"snapshotId":"%s","messages":[{"adId":"%s","message":"First ad","reward":9,
-                  "expiresIn":7,"probability":null,"encrypted":null}]}
+                  "expiresIn":7,"probability":null,"estimatedProbability":null,"encrypted":null}]}
                 """.formatted(first, AD));
         assertThat(snapshots.findCurrent(id).orElseThrow().getId()).isEqualTo(first);
 
@@ -62,6 +63,36 @@ class SessionBoardPostgresTest extends GameHttpTestSupport {
         assertThat(attempts.findHistory(id)).isEmpty();
         verify(client, times(2)).messages(apiSession(id), "upstream");
         verifyNoMoreInteractions(client);
+    }
+
+    @Test
+    void showsTheSavedEstimateForTheExactDifficultyLabel() throws Exception {
+        bean(JdbcTemplate.class).update("""
+                insert into mission_difficulty (label, estimated_probability)
+                values ('Test challenge', 0.375), ('Test zero', 0), ('Test unmeasured', null)
+                """);
+        UUID id = startGameOverHttp();
+        UUID snapshot = stubBoard(id, 2, """
+                [
+                  {"adId":"match","message":"Match","reward":20,"expiresIn":5,"probability":"Test challenge"},
+                  {"adId":"zero","message":"Zero","reward":10,"expiresIn":5,"probability":"Test zero"},
+                  {"adId":"unmeasured","message":"Unmeasured","reward":10,"expiresIn":5,"probability":"Test unmeasured"},
+                  {"adId":"different","message":"Different","reward":10,"expiresIn":5,"probability":"test challenge"}
+                ]
+                """);
+
+        assertJson(send("GET", path(id) + "/messages", null), 200, """
+                {"snapshotId":"%s","messages":[
+                  {"adId":"match","message":"Match","reward":20,"expiresIn":5,
+                   "probability":"Test challenge","estimatedProbability":0.375,"encrypted":null},
+                  {"adId":"zero","message":"Zero","reward":10,"expiresIn":5,
+                   "probability":"Test zero","estimatedProbability":0,"encrypted":null},
+                  {"adId":"unmeasured","message":"Unmeasured","reward":10,"expiresIn":5,
+                   "probability":"Test unmeasured","estimatedProbability":null,"encrypted":null},
+                  {"adId":"different","message":"Different","reward":10,"expiresIn":5,
+                   "probability":"test challenge","estimatedProbability":null,"encrypted":null}
+                ]}
+                """.formatted(snapshot));
     }
 
     @Test
